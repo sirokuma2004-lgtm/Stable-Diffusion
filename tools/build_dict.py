@@ -166,11 +166,36 @@ def other_names(titles: list[str]) -> dict[str, list[str]]:
     return have
 
 
+# 名前の括弧書きから作品が分かるキャラ（kaga_(kancolle) など）。作品はシリーズ全体の名前にまとめる
+QUALIFIER_SERIES = {
+    "kancolle": "kantai_collection", "fate": "fate_(series)", "fate/extra": "fate_(series)", "fate/apocrypha": "fate_(series)",
+    "fate/zero": "fate_(series)", "fate/stay_night": "fate_(series)", "blue_archive": "blue_archive", "pokemon": "pokemon",
+    "umamusume": "umamusume", "genshin_impact": "genshin_impact", "arknights": "arknights", "azur_lane": "azur_lane",
+    "honkai:_star_rail": "honkai:_star_rail", "fire_emblem": "fire_emblem", "kemono_friends": "kemono_friends",
+    "girls'_frontline": "girls'_frontline", "girls_und_panzer": "girls_und_panzer", "granblue_fantasy": "granblue_fantasy",
+    "omori": "omori", "project_moon": "project_moon", "xenoblade": "xenoblade_chronicles_(series)",
+    "league_of_legends": "league_of_legends", "chainsaw_man": "chainsaw_man", "princess_connect!": "princess_connect!",
+    "splatoon": "splatoon_(series)", "touhou": "touhou", "overwatch": "overwatch", "honkai_impact": "honkai_impact_3rd",
+    "nier:automata": "nier:automata", "sousou_no_frieren": "sousou_no_frieren", "neptunia": "neptune_(series)",
+    "helltaker": "helltaker", "tsukihime": "tsukihime", "vocaloid": "vocaloid", "one_piece": "one_piece",
+    "sao": "sword_art_online", "darling_in_the_franxx": "darling_in_the_franxx", "guilty_gear": "guilty_gear",
+    "zenless_zone_zero": "zenless_zone_zero", "toaru_majutsu_no_index": "toaru_majutsu_no_index",
+    "ragnarok_online": "ragnarok_online", "maidragon": "kobayashi-san_chi_no_maidragon",
+    "doki_doki_literature_club": "doki_doki_literature_club", "mega_man": "mega_man_(series)", "undertale": "undertale",
+    "wuthering_waves": "wuthering_waves", "hetalia": "axis_powers_hetalia", "re:zero": "re:zero_kara_hajimeru_isekai_seikatsu",
+}
+
+
+def qualifier_series(name: str) -> str:
+    m = re.search(r"_\(([^()]+)\)$", name)
+    return QUALIFIER_SERIES.get(m.group(1), "") if m else ""
+
+
 def char_series(chars: list[str]) -> dict[str, list]:
     """キャラごとに、一緒に付く作品タグ [名前, 頻度, 件数] を上位5件まで取得する。"""
     p = CACHE / "char_series.json"
     have: dict[str, list] = json.loads(p.read_text("utf-8")) if p.exists() else {}
-    todo = [t for t in chars if t not in have]
+    todo = [t for t in chars if t not in have and not qualifier_series(t)]
     print(f"キャラの作品: 取得済み {len(chars) - len(todo)} 件、新規 {len(todo)} 件")
     for i, t in enumerate(todo):
         q = urllib.parse.urlencode({"query": t, "category": "copyright", "limit": 5})
@@ -479,7 +504,7 @@ def main():
         if not changed:
             break
 
-    # キャラクターに作品を付ける（いちばんよく一緒に付く作品。同率なら件数の少ない＝より細かい作品）
+    # キャラクターに作品を付ける（いちばんよく一緒に付く作品）
     def sp(n: str) -> str:
         return n.replace("_", " ") if len(n) > 3 else n
     all_series = {sp(n) for n, c, _ in pick if c == 3}
@@ -490,10 +515,16 @@ def main():
         r.append("")
         if r[2] != "character":
             continue
-        cands = [(sp(n), f, pc) for n, f, pc in cs.get(r[0].replace(" ", "_"), []) if sp(n) in all_series and f >= 0.3]
-        if not cands:
-            continue
-        best = max(cands, key=lambda x: (x[1], -x[2]))[0]
+        q = qualifier_series(r[0].replace(" ", "_"))
+        if q and sp(q) in all_series:
+            best = sp(q)
+        else:
+            cands = [(sp(n), f, pc) for n, f, pc in cs.get(r[0].replace(" ", "_"), []) if sp(n) in all_series and f >= 0.3]
+            if not cands:
+                continue
+            # 頻度がほぼ同じなら、件数の多い＝シリーズ全体の作品にまとめる（ポケモンSV より ポケモン）
+            top = max(f for _, f, _ in cands)
+            best = max((c for c in cands if c[1] >= top - 0.05), key=lambda x: x[2])[0]
         if best in gone_series:
             r[6] = None  # 作品を消したキャラは一緒に消す
             dropped += 1
