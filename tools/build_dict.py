@@ -205,6 +205,13 @@ USER_EXCLUDE = {
     "pegging", "you_gonna_get_raped",
     "double_penetration", "standing_double_penetration", "triple_penetration",
 }
+# 利用者が振り分けで「要らない」とした語（1行1語。# 以降は注釈）
+USER_EXCLUDE_FILE = Path(__file__).with_name("user_exclude.txt")
+if USER_EXCLUDE_FILE.exists():
+    for _ln in USER_EXCLUDE_FILE.read_text("utf-8").splitlines():
+        _ln = _ln.split("#", 1)[0].strip()
+        if _ln:
+            USER_EXCLUDE.add(_ln.replace(" ", "_"))
 
 # よく使うのに、別名から良い日本語名が選べないタグ（手で指定）
 OVERRIDE = {
