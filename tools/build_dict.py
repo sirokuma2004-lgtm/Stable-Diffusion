@@ -390,7 +390,7 @@ def main():
     rows = load_csv()
     pick = []
     for name, cat, count in rows:
-        if EXCLUDE.search(name) or EXCLUDE_ANY.search(name) or name in USER_EXCLUDE:
+        if EXCLUDE.search(name) or EXCLUDE_ANY.search(name):
             continue
         if (cat == 0 and count >= MIN_GENERAL) or (cat == 4 and count >= MIN_CHARACTER) or (cat == 3 and count >= MIN_SERIES):
             pick.append((name, cat, count))
@@ -456,6 +456,9 @@ def main():
                 changed = True
         if not changed:
             break
+
+    # 利用者が外した語は、日本語名の組み立てに使ったあとで取り除く
+    out = [r for r in out if r[0].replace(" ", "_") not in USER_EXCLUDE and r[0] not in USER_EXCLUDE]
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in out) + "\n]\n", "utf-8")
