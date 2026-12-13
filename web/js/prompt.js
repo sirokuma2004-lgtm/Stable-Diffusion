@@ -38,8 +38,8 @@
     dictPromise = fetch(url || 'data/dict.json')
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(rows => {
-        rows.forEach(([t, count, cat, ja, alias, adult]) => {
-          const e = { t, count, cat, ja: ja || '', alias: alias || [], adult: !!adult, key: norm(t) };
+        rows.forEach(([t, count, cat, ja, alias, adult, series]) => {
+          const e = { t, count, cat, ja: ja || '', alias: alias || [], adult: !!adult, key: norm(t), series: series ? norm(series) : '' };
           e.hay = [e.key].concat(e.ja ? [e.ja] : [], e.alias).join('\u0001').toLowerCase();
           DICT.set(e.key, e);
           (BYCAT[cat] = BYCAT[cat] || []).push(e);
@@ -79,6 +79,20 @@
   const HIDDEN = new Set();
   function setHidden(list) { HIDDEN.clear(); (list || []).forEach(t => HIDDEN.add(norm(t))); }
   const isHidden = t => HIDDEN.has(norm(t));
+
+  // 作品ごとのキャラクター。作品が辞書に無い（または消した）キャラは「その他の作品」（key ''）へ
+  function seriesGroups(adultOk) {
+    const groups = new Map();
+    (BYCAT.series || []).forEach(e => { if (!HIDDEN.has(e.key) && (adultOk || !e.adult)) groups.set(e.key, { series: e, chars: [] }); });
+    const rest = { series: null, chars: [] };
+    (BYCAT.character || []).forEach(e => {
+      if (HIDDEN.has(e.key) || (!adultOk && e.adult)) return;
+      (groups.get(e.series) || rest).chars.push(e);
+    });
+    const list = Array.from(groups.values());
+    if (rest.chars.length) list.push(rest);
+    return list;
+  }
 
   // 検索。手選び・マイタグ・辞書をまとめて並べる
   function search(q, adultOk, limit) {
@@ -230,7 +244,7 @@
 
   window.Prompt = {
     ORDER, CAT, INDEX, indexTag, lookup, canonical, jaLabel, norm, isLora, loraName, fmtW, round, ordered, build, estimateTokens, parse,
-    loadDict, dictForCat, search, setCustomCats, setHidden, isHidden,
+    loadDict, dictForCat, search, setCustomCats, setHidden, isHidden, seriesGroups,
     get dictState() { return dictState; }, get dictSize() { return DICT.size; },
   };
 })();

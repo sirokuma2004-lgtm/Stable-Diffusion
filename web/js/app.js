@@ -32,7 +32,7 @@
     lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [] }, load('lib', {})),
     prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
     recent: load('recent', []),
-    edit: false, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {}, tr: null,
+    edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {}, tr: null,
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
     job: load('job', null), lastResults: [],
     gal: [], galTotal: 0, galLoaded: false,
@@ -98,7 +98,9 @@
   }
   indexMyTags();
   const catOf = id => CATS.find(c => c.id === id);
-  const visibleCats = () => CATS.filter(c => S.prefs.adult || !c.adult);
+  // キャラクターは「作品」から選ぶので、カテゴリの列には出さない
+  const visibleCats = () => CATS.filter(c => c.id !== 'character' && (S.prefs.adult || !c.adult));
+  if (S.cat === 'character') S.cat = 'series';
 
   // ── 画面切り替え ──
   function setView(v) {
@@ -116,6 +118,10 @@
 
   // ── カテゴリ ──
   function countIn(catId) {
+    if (catId === 'series') return countOne('series') + countOne('character');
+    return countOne(catId);
+  }
+  function countOne(catId) {
     let n = 0;
     S.pos.concat(S.neg).forEach(it => { if (!P.isLora(it)) { const i = P.lookup(it.t); if (i && i.cat === catId) n++; } });
     return n;
@@ -149,6 +155,10 @@
       $('#hint').innerHTML = `<span><b class="ed">整理中</b>：${touch ? 'タップ' : 'クリック'}したタグを一覧から消します</span><span>終わったら「整理」をもう一度押してください</span>`;
       return;
     }
+    if (!q && S.cat === 'series' && S.series == null) {
+      $('#hint').innerHTML = '<span>作品を押すと、その作品のキャラクターが出ます</span><span>作品名のタグは中に入ってから選べます</span>';
+      return;
+    }
     $('#hint').innerHTML = neg
       ? `<span>このカテゴリのタグは <b class="ng">ネガティブ</b> に入ります</span>`
       : touch ? `<span>タップ：<b class="ps">ポジティブ</b></span><span>長押し：<b class="ng">ネガティブ</b></span><span>もう一度押すと外れます</span>`
@@ -165,6 +175,7 @@
         : '<p class="empty">使ったタグがここに並びます。</p>';
     } else {
       const c = catOf(S.cat) || CATS[0];
+      if (c.id === 'series') { $('#palette').innerHTML = renderSeries() || '<p class="empty">作品がありません。</p>'; markPalette(); return; }
       c.groups.forEach(g => {
         const t = g.tags.filter(([en, , x]) => okTag(en, x));
         if (t.length) html += group(g.name, t.map(([en, ja]) => tagBtn(en, ja)).join(''));
@@ -183,6 +194,34 @@
     }
     $('#palette').innerHTML = html;
     markPalette();
+  }
+
+  // 作品の一覧 → 作品を押すと、その作品のキャラクター
+  function renderSeries() {
+    if (P.dictState !== 'ready') return P.dictState === 'loading' ? '<p class="empty">辞書を読み込んでいます…</p>' : '<p class="empty">辞書を読み込めませんでした。</p>';
+    const gs = P.seriesGroups(S.prefs.adult);
+    const keyOf = g => (g.series ? g.series.key : '*');
+    if (S.series != null) {
+      const g = gs.find(x => keyOf(x) === S.series);
+      if (g) {
+        const name = g.series ? g.series.ja || g.series.t : 'その他の作品';
+        let h = `<div class="sback"><button class="btn sm" data-sback>← 作品の一覧</button><b>${esc(name)}</b><small>${g.chars.length} 人</small></div>`;
+        if (g.series) h += group('作品名', tagBtn(g.series.t, g.series.ja));
+        h += g.chars.length ? group('キャラクター', g.chars.map(e => tagBtn(e.t, e.ja)).join(''), '人気順')
+          : '<p class="empty">この作品のキャラクターは辞書にありません。</p>';
+        return h;
+      }
+      S.series = null;
+    }
+    let html = '';
+    const mine = ['series', 'character'].flatMap(id => S.lib.mytags[id] || []).filter(([en]) => okTag(en));
+    if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
+    html += group('作品', gs.map(g => {
+      const en = g.series ? g.series.t : '', label = g.series ? g.series.ja || en : 'その他の作品';
+      const sub = S.prefs.en && en && label !== en ? `<span class="en">${esc(en)}</span>` : '';
+      return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${g.chars.length ? g.chars.length + ' 人 ›' : '›'}</span></button>`;
+    }).join(''), `${gs.length} 作品・人気順`);
+    return html;
   }
 
   function renderSearch(q) {
@@ -806,7 +845,7 @@
   // ── イベント：タグ ──
   $('#cats').addEventListener('click', e => {
     const b = e.target.closest('.cat'); if (!b) return;
-    S.cat = b.dataset.cat; save('cat', S.cat);
+    S.cat = b.dataset.cat; save('cat', S.cat); S.series = null;
     S.q = ''; $('#search').value = ''; S.tr = null;
     renderCats(); renderHint(); renderPalette();
     $('#palette').scrollTop = 0;
@@ -829,7 +868,7 @@
   let lp = null, lpFired = 0;
   const pal = $('#palette');
   pal.addEventListener('pointerdown', e => {
-    const b = e.target.closest('.tag'); if (!b || e.button > 0 || S.edit) return;
+    const b = e.target.closest('.tag'); if (!b || e.button > 0 || S.edit || b.classList.contains('sitem')) return;
     lp = { b, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
       lpFired = Date.now(); b.classList.remove('press');
       if (navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* 無視 */ }
@@ -846,6 +885,12 @@
     if (uq) { restoreTag(uq.dataset.unhideQ); toast('一覧に戻しました'); return; }
     const m = e.target.closest('[data-more]');
     if (m) { S.dictShown[m.dataset.more] = (S.dictShown[m.dataset.more] || DICT_PAGE) + DICT_PAGE * 2; renderPalette(); return; }
+    if (e.target.closest('[data-sback]')) { S.series = null; renderHint(); renderPalette(); pal.scrollTop = 0; return; }
+    const si = e.target.closest('.sitem');
+    if (si) {
+      if (S.edit) { if (si.dataset.en) hideTag(si.dataset.en); return; }
+      S.series = si.dataset.series; renderHint(); renderPalette(); pal.scrollTop = 0; return;
+    }
     const b = e.target.closest('.tag'); if (!b) return;
     if (S.edit) { if (!b.classList.contains('raw')) hideTag(b.dataset.en); return; }
     if (Date.now() - lpFired < 600) return;
@@ -854,7 +899,7 @@
   pal.addEventListener('contextmenu', e => {
     const b = e.target.closest('.tag'); if (!b) return;
     e.preventDefault();
-    if (S.edit || Date.now() - lpFired < 800) return;
+    if (S.edit || b.classList.contains('sitem') || Date.now() - lpFired < 800) return;
     lpCancel(); tagPicked(b, 'neg');
   });
   function tagPicked(b, type) {
@@ -1031,6 +1076,7 @@
     if (open.length) { open[open.length - 1].close(); return true; }
     if ($('#app').classList.contains('sheet')) { closeSheet(); return true; }
     if (S.edit) { setEdit(false); return true; }
+    if (S.cat === 'series' && S.series != null && !S.q) { S.series = null; renderHint(); renderPalette(); return true; }
     if (S.q) { S.q = ''; $('#search').value = ''; renderCats(); renderHint(); renderPalette(); return true; }
     if (mobile() && S.view !== 'tags') { setView('tags'); return true; }
     return false;

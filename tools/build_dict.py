@@ -166,6 +166,28 @@ def other_names(titles: list[str]) -> dict[str, list[str]]:
     return have
 
 
+def char_series(chars: list[str]) -> dict[str, list]:
+    """キャラごとに、一緒に付く作品タグ [名前, 頻度, 件数] を上位5件まで取得する。"""
+    p = CACHE / "char_series.json"
+    have: dict[str, list] = json.loads(p.read_text("utf-8")) if p.exists() else {}
+    todo = [t for t in chars if t not in have]
+    print(f"キャラの作品: 取得済み {len(chars) - len(todo)} 件、新規 {len(todo)} 件")
+    for i, t in enumerate(todo):
+        q = urllib.parse.urlencode({"query": t, "category": "copyright", "limit": 5})
+        try:
+            v = json.loads(get(f"{API}/related_tag.json?{q}"))
+            have[t] = [[x["tag"]["name"], round(x.get("frequency") or 0, 3), x["tag"].get("post_count", 0)] for x in v.get("related_tags", [])]
+        except Exception as e:  # noqa: BLE001
+            print(f"  取得失敗（あとで再実行すれば続きから取得します）: {e}", file=sys.stderr)
+            break
+        if i % 20 == 0:
+            p.write_text(json.dumps(have, ensure_ascii=False), "utf-8")
+            print(f"  {i}/{len(todo)}", flush=True)
+        time.sleep(1.0)
+    p.write_text(json.dumps(have, ensure_ascii=False), "utf-8")
+    return have
+
+
 def sjis(n: str) -> bool:
     try:
         n.encode("shift_jis")
@@ -457,8 +479,33 @@ def main():
         if not changed:
             break
 
+    # キャラクターに作品を付ける（いちばんよく一緒に付く作品。同率なら件数の少ない＝より細かい作品）
+    def sp(n: str) -> str:
+        return n.replace("_", " ") if len(n) > 3 else n
+    all_series = {sp(n) for n, c, _ in pick if c == 3}
+    gone_series = {s for s in all_series if s.replace(" ", "_") in USER_EXCLUDE or s in USER_EXCLUDE}
+    cs = char_series([n for n, c, _ in pick if c == 4])
+    dropped = 0
+    for r in out:
+        r.append("")
+        if r[2] != "character":
+            continue
+        cands = [(sp(n), f, pc) for n, f, pc in cs.get(r[0].replace(" ", "_"), []) if sp(n) in all_series and f >= 0.3]
+        if not cands:
+            continue
+        best = max(cands, key=lambda x: (x[1], -x[2]))[0]
+        if best in gone_series:
+            r[6] = None  # 作品を消したキャラは一緒に消す
+            dropped += 1
+        else:
+            r[6] = best
+    print(f"作品を消したため外したキャラ: {dropped} 件")
+
     # 利用者が外した語は、日本語名の組み立てに使ったあとで取り除く
-    out = [r for r in out if r[0].replace(" ", "_") not in USER_EXCLUDE and r[0] not in USER_EXCLUDE]
+    out = [r for r in out if r[6] is not None and r[0].replace(" ", "_") not in USER_EXCLUDE and r[0] not in USER_EXCLUDE]
+    for r in out:
+        if not r[6]:
+            r.pop()  # 作品の無い行は6要素のまま
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in out) + "\n]\n", "utf-8")

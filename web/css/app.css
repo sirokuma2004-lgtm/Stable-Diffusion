@@ -136,6 +136,11 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .tag.mine { border-style: dashed; }
 .tag.press { transform: scale(.96); }
 .tag .wb { position: absolute; top: -7px; right: -6px; background: var(--accent); color: var(--on-strong); font: 700 10px var(--f-mono); border-radius: 6px; padding: 1px 4px; }
+.tag.sitem { border-style: solid; }
+.tag.sitem .cnt { color: var(--accent); font-weight: 600; }
+.sback { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 2px 0 12px; }
+.sback b { font-size: 15px; }
+.sback small { color: var(--fg3); font-size: 12px; }
 .tag.raw { border-style: dashed; border-color: var(--accent); }
 .empty { color: var(--fg3); font-size: 12.5px; padding: 4px 0; }
 .more { margin-top: 10px; }
