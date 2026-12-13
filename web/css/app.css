@@ -108,6 +108,12 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .search { flex: 1; }
 .entog { border: 1px solid var(--line); background: var(--panel2); border-radius: 8px; padding: 6px 9px; font: 700 12px var(--f-mono); color: var(--fg3); flex-shrink: 0; }
 .entog[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.edtog { font-family: inherit; }
+.edtog[aria-pressed="true"] { color: var(--on-strong); background: var(--neg); border-color: var(--neg); }
+.hint .ed { color: var(--neg); font-weight: 700; }
+.palette.editing .tag { border-style: dashed; padding-right: 24px; }
+.palette.editing .tag::after { content: "✕"; position: absolute; top: 50%; right: 8px; transform: translateY(-50%); font-size: 11px; color: var(--neg); }
+.palette.editing .tag:hover { border-color: var(--neg); background: var(--neg-soft); }
 .hint { margin: 0 12px 6px; font-size: 12px; color: var(--fg2); display: flex; gap: 10px; flex-wrap: wrap; }
 .hint b { font-weight: 700; } .hint .ps { color: var(--pos); } .hint .ng { color: var(--neg); }
 .palette-body { flex: 1; overflow: auto; padding: 6px 14px 18px; }
@@ -288,6 +294,9 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .ccats { display: flex; flex-direction: column; gap: 6px; }
 .ccat { display: flex; gap: 6px; align-items: center; }
 .ccat .input { flex: 1; }
+.hidtags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 260px; overflow: auto; }
+.hidtag { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--panel2); border-radius: 8px; padding: 4px 4px 4px 10px; font-size: 12.5px; }
+.hidtag small { font-family: var(--f-mono); color: var(--fg3); font-size: 10.5px; }
 
 /* tag dialog */
 .wt-name { text-align: center; font-size: 16px; font-weight: 700; }
@@ -327,6 +336,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 34px; marg
   opacity: 0; background: var(--fg); color: var(--bg); padding: 9px 16px; border-radius: 8px; font-size: 13px; transition: .2s; pointer-events: none;
   max-width: calc(100vw - 32px); z-index: 50; }
 .toast.show { opacity: 1; transform: translateX(-50%); }
+.toast.has-act { pointer-events: auto; display: flex; gap: 14px; align-items: center; }
+.toast-act { border: 0; background: none; color: var(--accent); font-weight: 700; font-size: 13px; padding: 2px 0; }
 
 .bottomnav { display: none; }
 

@@ -34,6 +34,7 @@
       <div class="ptools">
         <input id="search" class="input search" type="search" placeholder="タグを検索（日本語・英語）" autocomplete="off" enterkeyhint="search">
         <button class="entog" id="enToggle" aria-pressed="false" title="英語表記を表示">EN</button>
+        <button class="entog edtog" id="editToggle" aria-pressed="false" title="不要なタグを一覧から消す">整理</button>
       </div>
       <div class="hint" id="hint"></div>
       <div id="palette" class="palette-body"></div>
@@ -129,6 +130,7 @@
     <div class="wpre" id="tagPre"></div>
     <div class="row2"><button class="btn" id="tagFlip"></button><button class="btn danger" id="tagRemove">外す</button></div>
     <button class="link" id="tagMine">カテゴリ・日本語名を設定してマイタグに登録</button>
+    <button class="link" id="tagHide">このタグを一覧から消す</button>
   </div>
 </dialog>
 
@@ -170,6 +172,11 @@
       <p class="note">追加したカテゴリは「その他」の手前に並び、プロンプトもその位置に出力されます。</p>
       <div id="customCats" class="ccats"></div>
       <form class="row" id="catAddForm"><input class="input" id="catAddName" placeholder="新しいカテゴリの名前" maxlength="16"><button class="btn" type="submit">追加</button></form>
+    </section>
+    <section>
+      <h3>消したタグ</h3>
+      <p class="note">一覧と検索に出なくなったタグです。「戻す」で元に戻せます。</p>
+      <div id="hiddenTags" class="hidtags"></div>
     </section>
     <p class="note" id="dictInfo"></p>
   </div>
@@ -222,7 +229,7 @@
   </div>
 </dialog>
 
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toastMsg"></span><button class="toast-act" id="toastAct" hidden></button></div>
 
 <script src="js/tags.js"></script>
 <script src="js/prompt.js"></script>

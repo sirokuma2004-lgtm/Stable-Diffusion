@@ -196,10 +196,13 @@ NOISE = re.compile(r"イラスト|の日|化$|ロング|ショート|好き|祭�
 
 MINOR_JA = re.compile(r"ロリ|ショタ|幼女|幼児|幼稚|子供|子ども|こども|児童|小学|中学|園児|JS|JC|ペド")
 
+# 語の途中に含まれていても除外する（lolidom, toddlercon など）。lolita fashion は服装なので残す
+EXCLUDE_ANY = re.compile(r"loli(?!ta)|shota|toddler|babywearing")
+
 # 利用者の希望で辞書に入れないタグ（派生タグも含む）
 USER_EXCLUDE = {
     "anilingus", "standing_anilingus", "rusty_trombone", "oral_sandwich",
-    "pegging",
+    "pegging", "you_gonna_get_raped",
     "double_penetration", "standing_double_penetration", "triple_penetration",
 }
 
@@ -254,7 +257,93 @@ COLORS = {"black": "黒", "white": "白", "red": "赤", "blue": "青", "green": 
           "dark blue": "紺", "multicolored": "多色", "striped": "ストライプ", "plaid": "チェック", "frilled": "フリル付き"}
 
 
-def japanese(names: list[str]) -> tuple[str, list[str]]:
+JA_TSV = Path(__file__).resolve().parent / "ja_labels.tsv"
+
+# 組み立てに使う基本の名詞（辞書に日本語名が無いものだけ使う）
+BASE_NOUNS = {
+    "footwear": "靴", "background": "背景", "nails": "ネイル", "legwear": "レッグウェア", "headwear": "かぶり物", "eyewear": "メガネ",
+    "tail": "尻尾", "horns": "角", "wings": "翼", "ears": "耳", "hat": "帽子", "bow": "リボン結び", "hair": "髪", "eyes": "目",
+    "sleeves": "袖", "dress": "ドレス", "skirt": "スカート", "shirt": "シャツ", "jacket": "ジャケット", "panties": "パンツ",
+    "gloves": "手袋", "shorts": "ショートパンツ", "belt": "ベルト", "ribbon": "リボン", "hood": "フード", "leotard": "レオタード",
+    "choker": "チョーカー", "bikini": "ビキニ", "pants": "ズボン", "collar": "襟", "neck": "首", "face": "顔", "arm": "腕",
+    "arms": "腕", "hand": "手", "hands": "手", "back": "背中", "legs": "脚", "leg": "脚", "breasts": "胸", "mouth": "口",
+    "head": "頭", "shoulder": "肩", "shoulders": "肩", "pupils": "瞳孔", "eye": "目", "cape": "マント", "coat": "コート",
+    "boots": "ブーツ", "socks": "靴下", "kimono": "着物", "apron": "エプロン", "necktie": "ネクタイ", "bra": "ブラ",
+    "swimsuit": "水着", "headband": "ヘアバンド", "hairband": "カチューシャ", "earrings": "イヤリング", "tattoo": "タトゥー",
+    "flower": "花", "flowers": "花", "heart": "ハート", "star": "星", "moon": "月", "sun": "太陽", "sky": "空", "water": "水",
+    "fire": "炎", "snow": "雪", "rain": "雨", "cloud": "雲", "clouds": "雲", "tree": "木", "leaf": "葉", "leaves": "葉",
+    "weapon": "武器", "sword": "剣", "gun": "銃", "knife": "ナイフ", "book": "本", "cup": "カップ", "phone": "スマホ",
+    "food": "食べ物", "fruit": "果物", "bag": "バッグ", "box": "箱", "bottle": "瓶", "umbrella": "傘", "fan": "扇",
+    "bed": "ベッド", "chair": "椅子", "table": "テーブル", "floor": "床", "wall": "壁", "window": "窓", "door": "ドア",
+    "body": "体", "skin": "肌", "lips": "唇", "teeth": "歯", "tongue": "舌", "cheek": "頬", "cheeks": "頬", "nose": "鼻",
+    "ass": "お尻", "thighs": "太もも", "thigh": "太もも", "feet": "足", "foot": "足", "knees": "膝", "knee": "膝",
+    "stomach": "お腹", "navel": "へそ", "chest": "胸元", "hip": "腰", "hips": "腰", "waist": "腰", "finger": "指",
+    "fingers": "指", "wrist": "手首", "ankle": "足首", "forehead": "額", "chin": "あご", "hair bun": "お団子",
+    "braid": "三つ編み", "uniform": "制服", "costume": "衣装", "clothes": "服", "outfit": "衣装", "armor": "鎧",
+    "mask": "マスク", "glasses": "メガネ", "helmet": "ヘルメット", "crown": "王冠", "veil": "ベール", "scarf": "マフラー",
+    "cat": "猫", "dog": "犬", "fox": "狐", "rabbit": "うさぎ", "wolf": "狼", "horse": "馬", "bird": "鳥", "fish": "魚",
+    "bear": "熊", "mouse": "ネズミ", "cow": "牛", "pig": "豚", "tiger": "虎", "dragon": "ドラゴン", "snake": "蛇",
+    "bat": "コウモリ", "butterfly": "蝶", "demon": "悪魔", "angel": "天使", "animal": "動物", "frog": "カエル", "sheep": "羊",
+    "deer": "鹿", "goat": "ヤギ", "squirrel": "リス", "raccoon": "タヌキ", "monkey": "猿", "lion": "ライオン",
+    "logo": "ロゴ", "symbol": "マーク", "print": "柄", "pattern": "模様", "light": "光", "lights": "ライト", "shadow": "影",
+}
+PREFIX = [
+    ("holding ", "{}を持つ"), ("unworn ", "外した{}"), ("torn ", "破れた{}"), ("single ", "{}（1つ）"), ("two-tone ", "ツートンの{}"),
+    ("see-through ", "透けた{}"), ("fur-trimmed ", "ファー付き{}"), ("lace-trimmed ", "レース付き{}"), ("polka dot ", "水玉の{}"),
+    ("vertical-striped ", "縦縞の{}"), ("horizontal-striped ", "横縞の{}"), ("checkered ", "市松模様の{}"), ("glowing ", "光る{}"),
+    ("spiked ", "トゲ付き{}"), ("stuffed ", "{}のぬいぐるみ"), ("no ", "{}なし"), ("multiple ", "複数の{}"), ("open ", "開いた{}"),
+    ("wet ", "濡れた{}"), ("adjusting ", "{}を直す"), ("grabbing ", "{}を掴む"), ("covering ", "{}を隠す"), ("pulling ", "{}を引っ張る"),
+    ("looking at ", "{}を見る"), ("sitting on ", "{}に座る"), ("standing on ", "{}の上に立つ"), ("lying on ", "{}に寝そべる"),
+    ("on ", "{}の上"), ("under ", "{}の下"), ("in ", "{}の中"), ("behind ", "{}の後ろ"), ("gradient ", "グラデーションの{}"),
+    ("oversized ", "大きめの{}"), ("short ", "短い{}"), ("long ", "長い{}"), ("large ", "大きい{}"), ("small ", "小さい{}"),
+    ("huge ", "巨大な{}"), ("big ", "大きな{}"), ("mini ", "ミニ{}"), ("tiny ", "小さな{}"), ("alternate ", "別の{}"),
+    ("broken ", "壊れた{}"), ("bloody ", "血まみれの{}"), ("shiny ", "つやのある{}"), ("sparkling ", "キラキラした{}"),
+    ("transparent ", "透明な{}"), ("detached ", "取り外した{}"), ("asymmetrical ", "非対称の{}"), ("ribbed ", "リブ編みの{}"),
+    ("plaid ", "チェックの{}"), ("striped ", "ストライプの{}"), ("frilled ", "フリル付き{}"), ("print ", "柄物の{}"),
+    ("heart ", "ハートの{}"), ("star ", "星の{}"), ("flower ", "花の{}"), ("animal ", "動物の{}"), ("cat ", "猫の{}"),
+    ("dog ", "犬の{}"), ("fox ", "狐の{}"), ("rabbit ", "うさぎの{}"), ("wolf ", "狼の{}"), ("horse ", "馬の{}"),
+    ("bear ", "熊の{}"), ("mouse ", "ネズミの{}"), ("cow ", "牛の{}"), ("tiger ", "虎の{}"), ("dragon ", "ドラゴンの{}"),
+    ("bird ", "鳥の{}"), ("demon ", "悪魔の{}"), ("bat ", "コウモリの{}"), ("butterfly ", "蝶の{}"), ("sheep ", "羊の{}"),
+    ("fish ", "魚の{}"), ("snake ", "蛇の{}"), ("leather ", "革の{}"), ("denim ", "デニムの{}"), ("latex ", "ラテックスの{}"),
+    ("metal ", "金属の{}"), ("wooden ", "木の{}"), ("paper ", "紙の{}"), ("fur ", "ファーの{}"), ("lace ", "レースの{}"),
+    ("knit ", "ニットの{}"), ("sleeveless ", "ノースリーブの{}"), ("strapless ", "ストラップレスの{}"), ("hooded ", "フード付き{}"),
+    ("cropped ", "丈の短い{}"), ("high-waist ", "ハイウエストの{}"), ("pleated ", "プリーツの{}"), ("tight ", "ぴったりした{}"),
+    ("loose ", "ゆるい{}"), ("partially ", "部分的に{}"), ("implied ", "{}（暗示）"), ("spoken ", "{}（吹き出し）"),
+    ("hand on ", "{}に手を置く"), ("hands on ", "{}に両手を置く"), 
+]
+SUFFIX_JA = [
+    (" print", "{}柄"), (" ornament", "{}の飾り"), (" (cosplay)", "{}のコスプレ"), (" background", "{}背景"),
+    (" uniform", "{}の制服"), (" costume", "{}の衣装"), (" tattoo", "{}のタトゥー"), (" earrings", "{}のイヤリング"),
+    (" pull", "{}を引っ張る"), (" lift", "{}めくり"), (" grab", "{}を掴む"), (" focus", "{}にフォーカス"), (" logo", "{}のロゴ"),
+    (" symbol", "{}のマーク"), (" girl", "{}娘"), (" boy", "{}の男の子"), (" ears", "{}耳"), (" tail", "{}の尻尾"),
+    (" horns", "{}の角"), (" wings", "{}の翼"), (" hat", "{}の帽子"), (" pupils", "{}の瞳孔"), (" (object)", "{}"),
+    (" (food)", "{}"), (" (animal)", "{}"), (" (plant)", "{}"), (" (flower)", "{}"), (" (weapon)", "{}"), (" (clothing)", "{}"),
+    (" trim", "{}の縁取り"), (" removed", "{}を外す"), (" between breasts", "胸の間に{}"),
+]
+
+
+def compose(name: str, labels: dict[str, str]) -> str:
+    for en, jp in sorted(COLORS.items(), key=lambda x: -len(x[0])):
+        if name.startswith(en + " "):
+            base = labels.get(name[len(en) + 1:])
+            if base:
+                return f"{jp}{base}" if len(jp) <= 2 or jp.endswith(("付き", "色")) else f"{jp}の{base}"
+    for pre, tmpl in PREFIX:
+        if name.startswith(pre) and labels.get(name[len(pre):]):
+            return tmpl.format(labels[name[len(pre):]])
+    for suf, tmpl in SUFFIX_JA:
+        if name.endswith(suf) and labels.get(name[:-len(suf)]):
+            return tmpl.format(labels[name[:-len(suf)]])
+    m = re.fullmatch(r"(.+) on (.+)", name)
+    if m and labels.get(m[1]) and labels.get(m[2]):
+        return f"{labels[m[2]]}に{labels[m[1]]}"
+    m = re.fullmatch(r"(.+) and (.+)", name)
+    if m and labels.get(m[1]) and labels.get(m[2]):
+        return f"{labels[m[1]]}と{labels[m[2]]}"
+    return ""
+
+
+def japanese(names: list[str], first: bool = False) -> tuple[str, list[str]]:
     """別名から、表示名と検索用の日本語を選ぶ"""
     ja = []
     for n in names:
@@ -280,6 +369,10 @@ def japanese(names: list[str]) -> tuple[str, list[str]]:
             s += 2.5  # 漢字だけの表記は中国語の可能性が残るので、カナを含む表記を優先する
         return s
     cand = [n for n in ja if 2 <= len(n) <= 12] or ja
+    if first and ja:
+        # キャラクター・作品は、先頭に登録された正式名を使う（後ろの方は愛称やカップリング名が多い）
+        label = ja[0]
+        return label, [n for n in ja[1:] if len(n) <= 16][:4]
     label = min(cand, key=lambda n: (score(n), ja.index(n))) if cand else ""
     rest = [n for n in ja if n != label and len(n) <= 16][:4]
     return label, rest
@@ -290,7 +383,7 @@ def main():
     rows = load_csv()
     pick = []
     for name, cat, count in rows:
-        if EXCLUDE.search(name) or name in USER_EXCLUDE:
+        if EXCLUDE.search(name) or EXCLUDE_ANY.search(name) or name in USER_EXCLUDE:
             continue
         if (cat == 0 and count >= MIN_GENERAL) or (cat == 4 and count >= MIN_CHARACTER) or (cat == 3 and count >= MIN_SERIES):
             pick.append((name, cat, count))
@@ -322,22 +415,37 @@ def main():
         adult = 1 if (name in gadult or ADULT.search(name)) else 0
         if adult and cid in ("", "action", "pose"):
             cid = "play" if cid in ("", "action") else cid
-        label, alias = japanese(names.get(name, []))
+        label, alias = japanese(names.get(name, []), first=cat in (3, 4))
         out.append([name.replace("_", " ") if len(name) > 3 else name, count, cid or "other", label, alias, adult])
 
-    labels = {r[0]: r[3] for r in out}
+    # 手で付けた日本語名（OVERRIDE と tools/ja_labels.tsv）を優先する
+    manual = dict(OVERRIDE)
+    if JA_TSV.exists():
+        for line in JA_TSV.read_text("utf-8").splitlines():
+            if "\t" in line and not line.startswith("#"):
+                en, jp = line.split("\t", 1)
+                if jp.strip():
+                    manual.setdefault(en.strip(), jp.strip())
     for r in out:
-        if r[0] in OVERRIDE:
-            if r[3] and r[3] != OVERRIDE[r[0]] and r[3] not in r[4]:
+        if r[0] in manual:
+            if r[3] and r[3] != manual[r[0]] and r[3] not in r[4]:
                 r[4] = [r[3]] + r[4][:3]
-            r[3] = OVERRIDE[r[0]]
-        elif not r[3]:
-            for en, jp in sorted(COLORS.items(), key=lambda x: -len(x[0])):
-                rest = r[0][len(en) + 1:] if r[0].startswith(en + " ") else ""
-                base = OVERRIDE.get(rest) or labels.get(rest)
-                if rest and base:
-                    r[3] = f"{jp}の{base}" if jp.endswith(("付き", "色")) is False and len(jp) > 2 else f"{jp}{base}"
-                    break
+            r[3] = manual[r[0]]
+
+    # 日本語名の無いタグは、部品の日本語名から組み立てる（例: holding sword → 剣を持つ）
+    labels = {r[0]: r[3] for r in out if r[3]}
+    labels.update({k: v for k, v in BASE_NOUNS.items() if k not in labels})
+    for _ in range(4):
+        changed = False
+        for r in out:
+            if r[3]:
+                continue
+            jp = compose(r[0], labels)
+            if jp:
+                r[3] = labels[r[0]] = jp
+                changed = True
+        if not changed:
+            break
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in out) + "\n]\n", "utf-8")

@@ -29,10 +29,10 @@
     pos: load('pos', null), neg: load('neg', null),
     opt: Object.assign({ sort: true, underscore: false, brk: false }, load('opt', {})),
     gen: Object.assign({}, GEN_DEFAULT, load('gen', {})),
-    lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [] }, load('lib', {})),
+    lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [] }, load('lib', {})),
     prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
     recent: load('recent', []),
-    view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {}, tr: null,
+    edit: false, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {}, tr: null,
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
     job: load('job', null), lastResults: [],
     gal: [], galTotal: 0, galLoaded: false,
@@ -40,15 +40,55 @@
   if (!S.pos) { const p = DATA.presets[0]; S.pos = p.pos.map(t => ({ t, w: 1 })); S.neg = p.neg.map(t => ({ t, w: 1 })); }
   if (!S.neg) S.neg = [];
   if (!Array.isArray(S.lib.cats)) S.lib.cats = [];
+  if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
+  P.setHidden(S.lib.hidden);
   let CATS = P.setCustomCats(S.lib.cats);
 
   function persistPrompt() { save('pos', S.pos); save('neg', S.neg); }
 
   // ── トースト ──
   let toastTimer;
-  function toast(msg, ms = 2000) {
-    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+  let toastFn = null;
+  function toast(msg, ms = 2000, act) {
+    const t = $('#toast'), b = $('#toastAct');
+    $('#toastMsg').textContent = msg;
+    toastFn = act ? act.fn : null;
+    b.hidden = !act; b.textContent = act ? act.label : '';
+    t.classList.toggle('has-act', !!act); t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.classList.remove('show', 'has-act'); toastFn = null; }, act ? Math.max(ms, 5000) : ms);
+  }
+  $('#toastAct').addEventListener('click', () => {
+    const fn = toastFn; toastFn = null; $('#toast').classList.remove('show', 'has-act'); clearTimeout(toastTimer);
+    if (fn) fn();
+  });
+
+  // ── 消したタグ ──
+  function setHiddenList(list) {
+    S.lib.hidden = Array.from(new Set(list));
+    P.setHidden(S.lib.hidden); libChanged();
+    renderPalette();
+    if ($('#dlgSettings').open) renderHiddenTags();
+  }
+  function hideTag(en) {
+    if (P.isHidden(en)) return;
+    const before = S.lib.hidden.slice();
+    setHiddenList(before.concat([en]));
+    const label = P.jaLabel(en) || en;
+    toast(`「${label}」を一覧から消しました`, 5000, { label: '元に戻す', fn: () => setHiddenList(before) });
+  }
+  function restoreTag(en) { setHiddenList(S.lib.hidden.filter(t => P.norm(t) !== P.norm(en))); }
+  function renderHiddenTags() {
+    const list = S.lib.hidden;
+    $('#hiddenTags').innerHTML = list.length
+      ? list.map(t => { const ja = P.jaLabel(t); return `<span class="hidtag"><span>${esc(ja || t)}${ja ? ` <small>${esc(t)}</small>` : ''}</span><button class="btn sm" data-unhide="${esc(t)}">戻す</button></span>`; }).join('')
+        + (list.length > 1 ? `<button class="btn sm" data-unhide-all>すべて戻す</button>` : '')
+      : '<p class="note">ありません。タグの一覧で「整理」を押すと、要らないタグを押して消せます。</p>';
+  }
+  function setEdit(on) {
+    S.edit = !!on;
+    $('#editToggle').setAttribute('aria-pressed', String(S.edit));
+    $('.palette').classList.toggle('editing', S.edit);
+    renderHint();
   }
 
   // ── マイタグ・カテゴリ ──
@@ -99,12 +139,16 @@
     return `<button class="tag ${extra.mine ? 'mine' : ''} ${extra.raw ? 'raw' : ''}" data-en="${esc(en)}"${extra.ja ? ` data-ja="${esc(extra.ja)}"` : ''}${extra.cat ? ` data-cat="${esc(extra.cat)}"` : ''} title="${esc(en)}"><span class="ja ${mono ? 'mono' : ''}">${esc(label)}</span>${sub}${extra.note ? `<span class="cnt">${esc(extra.note)}</span>` : ''}</button>`;
   }
   const group = (title, inner, sub) => `<div class="group"><h3>${esc(title)}${sub ? ` <small>${esc(sub)}</small>` : ''}</h3><div class="tags">${inner}</div></div>`;
-  const okTag = (en, x) => S.prefs.adult || !(x || (P.lookup(en) || {}).adult);
+  const okTag = (en, x) => !P.isHidden(en) && (S.prefs.adult || !(x || (P.lookup(en) || {}).adult));
 
   function renderHint() {
     const q = S.q.trim();
     const neg = !q && catOf(S.cat) && catOf(S.cat).negative;
     const touch = matchMedia('(pointer: coarse)').matches;
+    if (S.edit) {
+      $('#hint').innerHTML = `<span><b class="ed">整理中</b>：${touch ? 'タップ' : 'クリック'}したタグを一覧から消します</span><span>終わったら「整理」をもう一度押してください</span>`;
+      return;
+    }
     $('#hint').innerHTML = neg
       ? `<span>このカテゴリのタグは <b class="ng">ネガティブ</b> に入ります</span>`
       : touch ? `<span>タップ：<b class="ps">ポジティブ</b></span><span>長押し：<b class="ng">ネガティブ</b></span><span>もう一度押すと外れます</span>`
@@ -157,6 +201,8 @@
           html += group(`翻訳「${en}」で見つかったタグ`, more.map(r => tagBtn(r.t, r.ja, { note: name(r.cat) })).join('') + tagBtn(en, q, { raw: true, ja: q, note: '訳語をそのまま使う' }));
         }
       } else if (!exact) html += `<button class="btn sm more" data-act="translate">英語に翻訳して探す</button>`;
+    } else if (P.isHidden(q)) {
+      html += `<p class="empty">「${esc(q)}」は消したタグです。 <button class="link" data-unhide-q="${esc(q)}">一覧に戻す</button></p>`;
     } else if (!exact) {
       html += group('辞書にないタグ', tagBtn(q, '', { raw: true, note: 'このまま使う' }));
     }
@@ -284,7 +330,9 @@
     try {
       const remote = await Api.library();
       if (remote && remote.updated > S.lib.updated) {
-        S.lib = Object.assign({ mytags: {}, presets: [], cats: [] }, remote);
+        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [] }, remote);
+        if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
+        P.setHidden(S.lib.hidden);
         save('lib', S.lib); indexMyTags(); renderPresets(); renderCats(); renderPalette(); renderPrompt();
       } else if (S.lib.updated > ((remote && remote.updated) || 0)) {
         await Api.saveLibrary(S.lib);
@@ -331,7 +379,8 @@
     const lora = P.isLora(it);
     $('#tagJa').textContent = lora ? P.loraName(t) : P.jaLabel(t) || t;
     $('#tagEn').textContent = lora ? 'LoRA' : t;
-    $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora;
+    $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora; $('#tagHide').hidden = lora;
+    $('#tagHide').textContent = P.isHidden(t) ? '一覧に戻す（消したタグ）' : 'このタグを一覧から消す';
     $('#tagFlip').textContent = type === 'pos' ? 'ネガティブへ移す' : 'ポジティブへ移す';
     $('#tagFlip').className = 'btn ' + (type === 'pos' ? 'neg' : 'pos');
     const mine = Object.values(S.lib.mytags).some(l => l.some(x => x[0] === t));
@@ -364,6 +413,10 @@
     renderPrompt(); renderLoraItems(); $('#dlgTag').close();
   });
   $('#tagMine').addEventListener('click', () => { const t = tagCtx.t; $('#dlgTag').close(); registerMyTag(t); });
+  $('#tagHide').addEventListener('click', () => {
+    const t = tagCtx.t; $('#dlgTag').close();
+    if (P.isHidden(t)) { restoreTag(t); toast('一覧に戻しました'); } else hideTag(t);
+  });
 
   // ── コピー ──
   async function copyText(s) {
@@ -723,7 +776,7 @@
     const local = S.info && S.info.host_local;
     $('#setRemote').hidden = !!local; $('#setHost').hidden = !local;
     $('#pAdult').checked = S.prefs.adult; $('#pBlur').checked = S.prefs.blur; $('#pEn').checked = S.prefs.en;
-    renderCustomCats(); renderDictInfo();
+    renderCustomCats(); renderHiddenTags(); renderDictInfo();
     if (!$('#dlgSettings').open) $('#dlgSettings').showModal();
     if (local) {
       try {
@@ -739,7 +792,7 @@
       || '<p class="note">まだありません。</p>';
   }
   function renderDictInfo() {
-    $('#dictInfo').textContent = P.dictState === 'ready' ? `タグ辞書：${P.dictSize.toLocaleString()} 語（Danbooru のタグ。日本語名の一部は自動で付けたものです）`
+    $('#dictInfo').textContent = P.dictState === 'ready' ? `タグ辞書：${P.dictSize.toLocaleString()} 語（Danbooru のタグ。日本語名は翻訳したものです）`
       : P.dictState === 'error' ? 'タグ辞書を読み込めませんでした。手選びのタグとマイタグは使えます。' : 'タグ辞書を読み込んでいます…';
   }
   function setPref(k, v) {
@@ -765,12 +818,18 @@
     searchTimer = setTimeout(() => { S.q = e.target.value; S.tr = null; renderCats(); renderHint(); renderPalette(); $('#palette').scrollTop = 0; }, 120);
   });
   $('#enToggle').addEventListener('click', () => setPref('en', !S.prefs.en));
+  $('#editToggle').addEventListener('click', () => setEdit(!S.edit));
+  $('#hiddenTags').addEventListener('click', e => {
+    const one = e.target.closest('[data-unhide]');
+    if (one) { restoreTag(one.dataset.unhide); toast('一覧に戻しました'); return; }
+    if (e.target.closest('[data-unhide-all]')) { setHiddenList([]); toast('すべて一覧に戻しました'); }
+  });
 
   // タップ＝ポジティブ、長押し・右クリック＝ネガティブ
   let lp = null, lpFired = 0;
   const pal = $('#palette');
   pal.addEventListener('pointerdown', e => {
-    const b = e.target.closest('.tag'); if (!b || e.button > 0) return;
+    const b = e.target.closest('.tag'); if (!b || e.button > 0 || S.edit) return;
     lp = { b, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
       lpFired = Date.now(); b.classList.remove('press');
       if (navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* 無視 */ }
@@ -783,16 +842,19 @@
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => pal.addEventListener(ev, lpCancel));
   pal.addEventListener('scroll', lpCancel, { passive: true });
   pal.addEventListener('click', e => {
+    const uq = e.target.closest('[data-unhide-q]');
+    if (uq) { restoreTag(uq.dataset.unhideQ); toast('一覧に戻しました'); return; }
     const m = e.target.closest('[data-more]');
     if (m) { S.dictShown[m.dataset.more] = (S.dictShown[m.dataset.more] || DICT_PAGE) + DICT_PAGE * 2; renderPalette(); return; }
     const b = e.target.closest('.tag'); if (!b) return;
+    if (S.edit) { if (!b.classList.contains('raw')) hideTag(b.dataset.en); return; }
     if (Date.now() - lpFired < 600) return;
     tagPicked(b, null);
   });
   pal.addEventListener('contextmenu', e => {
     const b = e.target.closest('.tag'); if (!b) return;
     e.preventDefault();
-    if (Date.now() - lpFired < 800) return;
+    if (S.edit || Date.now() - lpFired < 800) return;
     lpCancel(); tagPicked(b, 'neg');
   });
   function tagPicked(b, type) {
@@ -968,6 +1030,7 @@
     const open = $$('dialog[open]');
     if (open.length) { open[open.length - 1].close(); return true; }
     if ($('#app').classList.contains('sheet')) { closeSheet(); return true; }
+    if (S.edit) { setEdit(false); return true; }
     if (S.q) { S.q = ''; $('#search').value = ''; renderCats(); renderHint(); renderPalette(); return true; }
     if (mobile() && S.view !== 'tags') { setView('tags'); return true; }
     return false;

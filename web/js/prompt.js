@@ -72,8 +72,13 @@
 
   // カテゴリの辞書タグ（手選びに無いもの）を件数順に
   function dictForCat(cat, adultOk) {
-    return (BYCAT[cat] || []).filter(e => !LOWER.has(e.key) && (adultOk || !e.adult));
+    return (BYCAT[cat] || []).filter(e => !LOWER.has(e.key) && !HIDDEN.has(e.key) && (adultOk || !e.adult));
   }
+
+  // 利用者が一覧から消したタグ（小文字・空白区切りで持つ）
+  const HIDDEN = new Set();
+  function setHidden(list) { HIDDEN.clear(); (list || []).forEach(t => HIDDEN.add(norm(t))); }
+  const isHidden = t => HIDDEN.has(norm(t));
 
   // 検索。手選び・マイタグ・辞書をまとめて並べる
   function search(q, adultOk, limit) {
@@ -90,6 +95,7 @@
     };
     INDEX.forEach((info, en) => {
       if (!adultOk && info.adult) return;
+      if (HIDDEN.has(norm(en))) return;
       const key = norm(en), ja = (info.ja || '').toLowerCase();
       const s = score(key, ja, key + '\u0001' + ja);
       if (s < 0) return;
@@ -97,7 +103,7 @@
       res.set(key, { t: en, ja: info.ja !== en ? info.ja : (d && d.ja) || '', cat: info.cat, count: d ? d.count : 0, adult: info.adult, s: s - 0.5, mine: info.mine });
     });
     DICT.forEach(e => {
-      if (res.has(e.key) || (!adultOk && e.adult)) return;
+      if (res.has(e.key) || HIDDEN.has(e.key) || (!adultOk && e.adult)) return;
       const s = score(e.key, e.ja.toLowerCase(), e.hay);
       if (s < 0) return;
       res.set(e.key, { t: e.t, ja: e.ja, cat: e.cat, count: e.count, adult: e.adult, s });
@@ -224,7 +230,7 @@
 
   window.Prompt = {
     ORDER, CAT, INDEX, indexTag, lookup, canonical, jaLabel, norm, isLora, loraName, fmtW, round, ordered, build, estimateTokens, parse,
-    loadDict, dictForCat, search, setCustomCats,
+    loadDict, dictForCat, search, setCustomCats, setHidden, isHidden,
     get dictState() { return dictState; }, get dictSize() { return DICT.size; },
   };
 })();
