@@ -428,11 +428,14 @@ def main():
     # 手で付けた日本語名（OVERRIDE と tools/ja_labels.tsv）を優先する
     manual = dict(OVERRIDE)
     if JA_TSV.exists():
+        tsv = {}
         for line in JA_TSV.read_text("utf-8").splitlines():
             if "\t" in line and not line.startswith("#"):
                 en, jp = line.split("\t", 1)
                 if jp.strip():
-                    manual.setdefault(en.strip(), jp.strip())
+                    tsv[en.strip()] = jp.strip()  # 同じ語は後の行が勝つ（訂正を追記できる）
+        for en, jp in tsv.items():
+            manual.setdefault(en, jp)
     for r in out:
         if r[0] in manual:
             if r[3] and r[3] != manual[r[0]] and r[3] not in r[4]:
