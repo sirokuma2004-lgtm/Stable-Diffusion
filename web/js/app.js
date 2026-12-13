@@ -6,6 +6,7 @@
   const $$ = s => Array.from(document.querySelectorAll(s));
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const mobile = () => matchMedia('(max-width: 1000px)').matches;
+  const hasJa = s => /[぀-ヿ㐀-鿿]/.test(s);
 
   // ── 保存領域 ──
   function load(key, def) {
@@ -13,21 +14,33 @@
   }
   function save(key, v) { try { localStorage.setItem('pa.' + key, JSON.stringify(v)); } catch (e) { /* 無視 */ } }
 
-  const GEN_DEFAULT = { model: '', w: 512, h: 768, steps: 25, cfg: 7, sampler: 'Euler a', scheduler: 'Automatic', seed: -1, batch: 1 };
-  const SIZES = [[512, 512], [512, 768], [768, 512], [1024, 1024], [832, 1216], [1216, 832], [896, 1152], [1152, 896]];
+  const GEN_DEFAULT = { model: '', aspect: '2:3', base: 'auto', w: 512, h: 768, steps: 25, cfg: 7, sampler: 'Euler a', scheduler: 'Automatic', seed: -1, batch: 1 };
+  const ASPECTS = ['1:1', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9'];
+  const SIZE_TABLE = {
+    512: { '1:1': [512, 512], '3:4': [576, 768], '2:3': [512, 768], '9:16': [432, 768], '4:3': [768, 576], '3:2': [768, 512], '16:9': [768, 432] },
+    768: { '1:1': [768, 768], '3:4': [672, 896], '2:3': [640, 960], '9:16': [576, 1024], '4:3': [896, 672], '3:2': [960, 640], '16:9': [1024, 576] },
+    1024: { '1:1': [1024, 1024], '3:4': [896, 1152], '2:3': [832, 1216], '9:16': [768, 1344], '4:3': [1152, 896], '3:2': [1216, 832], '16:9': [1344, 768] },
+  };
+  const COUNTS = [1, 2, 4, 8];
+  const WPRESETS = [0.8, 0.9, 1, 1.2, 1.4];
+  const DICT_PAGE = 120;
 
   const S = {
     pos: load('pos', null), neg: load('neg', null),
     opt: Object.assign({ sort: true, underscore: false, brk: false }, load('opt', {})),
     gen: Object.assign({}, GEN_DEFAULT, load('gen', {})),
-    lib: Object.assign({ updated: 0, mytags: {}, presets: [] }, load('lib', {})),
-    view: 'tags', cat: DATA.categories[0].id, mode: 'pos', q: '',
+    lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [] }, load('lib', {})),
+    prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
+    recent: load('recent', []),
+    view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {}, tr: null,
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
     job: load('job', null), lastResults: [],
     gal: [], galTotal: 0, galLoaded: false,
   };
   if (!S.pos) { const p = DATA.presets[0]; S.pos = p.pos.map(t => ({ t, w: 1 })); S.neg = p.neg.map(t => ({ t, w: 1 })); }
   if (!S.neg) S.neg = [];
+  if (!Array.isArray(S.lib.cats)) S.lib.cats = [];
+  let CATS = P.setCustomCats(S.lib.cats);
 
   function persistPrompt() { save('pos', S.pos); save('neg', S.neg); }
 
@@ -38,79 +51,151 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
   }
 
-  // ── マイタグを索引に登録 ──
+  // ── マイタグ・カテゴリ ──
   function indexMyTags() {
-    Object.entries(S.lib.mytags).forEach(([cat, list]) => list.forEach(([en, ja]) => P.indexTag(en, ja || en, cat, true)));
+    CATS = P.setCustomCats(S.lib.cats || []);
+    Object.entries(S.lib.mytags).forEach(([cat, list]) => list.forEach(([en, ja]) => P.indexTag(en, ja || en, P.CAT[cat] ? cat : 'other', true)));
   }
   indexMyTags();
+  const catOf = id => CATS.find(c => c.id === id);
+  const visibleCats = () => CATS.filter(c => S.prefs.adult || !c.adult);
 
   // ── 画面切り替え ──
   function setView(v) {
+    if (v === 'gen' && !mobile()) v = 'tags';
     S.view = v;
     $('#app').dataset.view = v;
-    $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+    closeSheet();
+    $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.go === v));
     $('#tnCreate').classList.toggle('on', v !== 'gallery');
     $('#tnGallery').classList.toggle('on', v === 'gallery');
     if (v === 'gallery' && !S.galLoaded) loadGallery(true);
-    if (v === 'gen') renderGenSummary();
   }
+  function openSheet() { $('#app').classList.add('sheet'); }
+  function closeSheet() { $('#app').classList.remove('sheet'); }
 
   // ── カテゴリ ──
   function countIn(catId) {
     let n = 0;
-    const check = t => { const i = P.lookup(t); return i && i.cat === catId; };
-    S.pos.forEach(it => { if (check(it.t)) n++; });
-    S.neg.forEach(it => { if (check(it.t)) n++; });
+    S.pos.concat(S.neg).forEach(it => { if (!P.isLora(it)) { const i = P.lookup(it.t); if (i && i.cat === catId) n++; } });
     return n;
   }
   function renderCats() {
-    $('#cats').innerHTML = DATA.categories.map(c => {
+    const on = id => (id === S.cat && !S.q.trim() ? 'on' : '');
+    let html = `<button class="cat fav ${on('recent')}" data-cat="recent">よく使う</button>`;
+    html += visibleCats().map(c => {
       const n = countIn(c.id);
-      return `<button class="cat ${c.id === S.cat && !S.q ? 'on' : ''} ${c.negative ? 'neg-cat' : ''}" data-cat="${c.id}">${esc(c.name)}<span class="n ${n ? 'has' : ''}">${n || ''}</span></button>`;
+      return `<button class="cat ${on(c.id)} ${c.negative ? 'neg-cat' : ''}" data-cat="${esc(c.id)}">${esc(c.name)}<span class="n">${n || ''}</span></button>`;
     }).join('');
+    $('#cats').innerHTML = html;
   }
 
   // ── タグパレット ──
-  const posSet = () => new Set(S.pos.map(i => i.t));
-  const negSet = () => new Set(S.neg.map(i => i.t));
-  function tagBtn(en, ja, ps, ns, mine, cat) {
-    const cls = ps.has(en) ? 'pos' : ns.has(en) ? 'neg' : '';
-    return `<button class="tag ${cls} ${mine ? 'mine' : ''}" data-en="${esc(en)}"><span class="ja">${esc(ja || en)}</span><span class="en">${esc(en)}</span>${mine ? `<span class="del" data-del="${esc(cat)}" title="マイタグから削除" role="button" aria-label="${esc(en)} を削除">✕</span>` : ''}</button>`;
+  function tagBtn(en, ja, extra) {
+    extra = extra || {};
+    const label = ja && ja !== en ? ja : en;
+    const mono = label === en;
+    const sub = !mono && S.prefs.en ? `<span class="en">${esc(en)}</span>` : '';
+    return `<button class="tag ${extra.mine ? 'mine' : ''} ${extra.raw ? 'raw' : ''}" data-en="${esc(en)}"${extra.ja ? ` data-ja="${esc(extra.ja)}"` : ''}${extra.cat ? ` data-cat="${esc(extra.cat)}"` : ''} title="${esc(en)}"><span class="ja ${mono ? 'mono' : ''}">${esc(label)}</span>${sub}${extra.note ? `<span class="cnt">${esc(extra.note)}</span>` : ''}</button>`;
   }
+  const group = (title, inner, sub) => `<div class="group"><h3>${esc(title)}${sub ? ` <small>${esc(sub)}</small>` : ''}</h3><div class="tags">${inner}</div></div>`;
+  const okTag = (en, x) => S.prefs.adult || !(x || (P.lookup(en) || {}).adult);
+
+  function renderHint() {
+    const q = S.q.trim();
+    const neg = !q && catOf(S.cat) && catOf(S.cat).negative;
+    const touch = matchMedia('(pointer: coarse)').matches;
+    $('#hint').innerHTML = neg
+      ? `<span>このカテゴリのタグは <b class="ng">ネガティブ</b> に入ります</span>`
+      : touch ? `<span>タップ：<b class="ps">ポジティブ</b></span><span>長押し：<b class="ng">ネガティブ</b></span><span>もう一度押すと外れます</span>`
+        : `<span>クリック：<b class="ps">ポジティブ</b></span><span>右クリック：<b class="ng">ネガティブ</b></span><span>もう一度押すと外れます</span>`;
+  }
+
   function renderPalette() {
-    const q = S.q.trim().toLowerCase();
-    const ps = posSet(), ns = negSet();
-    const list = q ? DATA.categories : DATA.categories.filter(c => c.id === S.cat);
+    const q = S.q.trim();
     let html = '';
-    list.forEach(c => {
-      const groups = c.groups.map(g => ({ name: g.name, tags: g.tags, mine: false }));
-      const mine = S.lib.mytags[c.id] || [];
-      if (mine.length) groups.push({ name: 'マイタグ', tags: mine, mine: true });
-      groups.forEach(g => {
-        const t = q ? g.tags.filter(([en, ja]) => en.toLowerCase().includes(q) || (ja || '').includes(q)) : g.tags;
-        if (!t.length) return;
-        html += `<div class="group"><h3>${q ? esc(c.name) + ' / ' : ''}${esc(g.name)}</h3><div class="tags">${t.map(([en, ja]) => tagBtn(en, ja, ps, ns, g.mine, c.id)).join('')}</div></div>`;
+    if (q) html = renderSearch(q);
+    else if (S.cat === 'recent') {
+      const list = S.recent.filter(t => okTag(t));
+      html = list.length ? group('最近使ったタグ', list.map(t => tagBtn(t, P.jaLabel(t))).join(''))
+        : '<p class="empty">使ったタグがここに並びます。</p>';
+    } else {
+      const c = catOf(S.cat) || CATS[0];
+      c.groups.forEach(g => {
+        const t = g.tags.filter(([en, , x]) => okTag(en, x));
+        if (t.length) html += group(g.name, t.map(([en, ja]) => tagBtn(en, ja)).join(''));
       });
+      const mine = (S.lib.mytags[c.id] || []).filter(([en]) => okTag(en));
+      if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
+      if (P.dictState === 'ready') {
+        const all = P.dictForCat(c.id, S.prefs.adult);
+        const n = S.dictShown[c.id] || DICT_PAGE;
+        if (all.length) {
+          html += group('辞書のタグ', all.slice(0, n).map(e => tagBtn(e.t, e.ja)).join(''), `使われている順・${all.length} 語`);
+          if (all.length > n) html += `<button class="btn sm more" data-more="${esc(c.id)}">さらに表示（残り ${all.length - n} 語）</button>`;
+        }
+      } else if (P.dictState === 'loading') html += '<p class="empty">辞書を読み込んでいます…</p>';
+      if (!html) html = '<p class="empty">まだタグがありません。上の検索から探して追加するか、選んだタグを「マイタグ」に登録してください。</p>';
+    }
+    $('#palette').innerHTML = html;
+    markPalette();
+  }
+
+  function renderSearch(q) {
+    const res = P.search(q, S.prefs.adult, 150);
+    const name = id => (P.CAT[id] ? P.CAT[id].name : '');
+    let html = res.length
+      ? group(`「${q}」の検索結果`, res.map(r => tagBtn(r.t, r.ja, { mine: r.mine, note: name(r.cat) })).join(''), res.length >= 150 ? '上位 150 件' : `${res.length} 件`)
+      : `<p class="empty">「${esc(q)}」に一致するタグは見つかりませんでした。</p>`;
+    const exact = res.some(r => P.norm(r.t) === P.norm(q) || (r.ja && r.ja === q));
+    if (hasJa(q)) {
+      if (S.tr && S.tr.q === q) {
+        if (S.tr.state === 'busy') html += '<p class="empty">翻訳しています…</p>';
+        else if (S.tr.state === 'error') html += '<p class="empty">翻訳できませんでした。英語で検索してみてください。</p>';
+        else {
+          const en = S.tr.en, more = P.search(en, S.prefs.adult, 40).filter(r => !res.some(x => x.t === r.t));
+          html += group(`翻訳「${en}」で見つかったタグ`, more.map(r => tagBtn(r.t, r.ja, { note: name(r.cat) })).join('') + tagBtn(en, q, { raw: true, ja: q, note: '訳語をそのまま使う' }));
+        }
+      } else if (!exact) html += `<button class="btn sm more" data-act="translate">英語に翻訳して探す</button>`;
+    } else if (!exact) {
+      html += group('辞書にないタグ', tagBtn(q, '', { raw: true, note: 'このまま使う' }));
+    }
+    return html;
+  }
+
+  // 選択状態だけを付け直す（並べ直さないので、スクロール位置が保たれる）
+  function markPalette() {
+    const pm = new Map(S.pos.map(i => [i.t, i])), nm = new Map(S.neg.map(i => [i.t, i]));
+    $$('#palette .tag').forEach(b => {
+      const en = b.dataset.en, it = pm.get(en) || nm.get(en);
+      b.classList.toggle('pos', pm.has(en)); b.classList.toggle('neg', nm.has(en));
+      let wb = b.querySelector('.wb');
+      if (it && P.round(it.w) !== 1) { if (!wb) { wb = document.createElement('span'); wb.className = 'wb'; b.appendChild(wb); } wb.textContent = P.fmtW(it.w); }
+      else if (wb) wb.remove();
     });
-    $('#palette').innerHTML = html || `<p class="empty">「${esc(S.q)}」に一致するタグはありません。下の自由入力から追加できます。</p>`;
   }
 
   // ── 選択中のタグ ──
   function chipHtml(it, type) {
     const lora = P.isLora(it);
-    const info = lora ? null : P.lookup(it.t);
-    const label = lora ? P.loraName(it.t) : it.t;
-    const w = P.round(it.w) === 1 && !lora ? '' : P.fmtW(it.w);
-    return `<span class="chip ${lora ? 'lora' : ''}" data-t="${esc(it.t)}" data-type="${type}" title="${esc(info ? info.ja : lora ? 'LoRA' : '')}"><span class="t">${esc(label)}</span><span class="w">${w}</span><button data-w="-0.1" aria-label="弱める">−</button><button data-w="0.1" aria-label="強める">＋</button><button data-rm aria-label="外す">✕</button></span>`;
-  }
-  function renderChips() {
-    const pos = P.ordered(S.pos, S.opt.sort), neg = P.ordered(S.neg, S.opt.sort);
-    $('#chipsP').innerHTML = pos.length ? pos.map(i => chipHtml(i, 'pos')).join('') : '<span class="empty">タグをクリックすると、ここに並びます</span>';
-    $('#chipsN').innerHTML = neg.length ? neg.map(i => chipHtml(i, 'neg')).join('') : '<span class="empty">ネガティブに入れるタグはまだありません</span>';
-    $('#bnCount').textContent = S.pos.length + S.neg.length || '';
+    const ja = lora ? '' : P.jaLabel(it.t);
+    const label = lora ? P.loraName(it.t) : ja || it.t;
+    const w = P.round(it.w) === 1 ? '' : P.fmtW(it.w);
+    const sub = ja && S.prefs.en ? `<span class="e">${esc(it.t)}</span>` : '';
+    return `<button class="chip ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''}" data-t="${esc(it.t)}" data-type="${type}" title="${esc(lora ? 'LoRA ' + label : it.t)}"><span class="t">${esc(label)}</span>${sub}${w ? `<span class="w">${w}</span>` : ''}</button>`;
   }
   const buildPos = () => P.build(S.pos, S.opt);
   const buildNeg = () => P.build(S.neg, Object.assign({}, S.opt, { brk: false }));
+  function renderChips() {
+    const pos = P.ordered(S.pos, S.opt.sort), neg = P.ordered(S.neg, S.opt.sort);
+    $('#chipsP').innerHTML = pos.length ? pos.map(i => chipHtml(i, 'pos')).join('') : '<span class="empty">タグを押すと、ここに並びます</span>';
+    $('#chipsN').innerHTML = neg.length ? neg.map(i => chipHtml(i, 'neg')).join('') : '<span class="empty">ネガティブのタグはまだありません</span>';
+    $('#trayMini').innerHTML = pos.map(i => chipHtml(i, 'pos')).concat(neg.map(i => chipHtml(i, 'neg'))).join('') || '<span class="empty">タグを押すと、ここに並びます</span>';
+    $('#trayCount').textContent = `${S.pos.length} タグ` + (S.neg.length ? ` ／ ネガ ${S.neg.length}` : '');
+    $('#genSummary').innerHTML = pos.length
+      ? pos.map(i => chipHtml(i, 'pos')).join('') + (neg.length ? `<span class="tok">ネガティブ ${neg.length} 個</span>` : '')
+      : '<span class="empty">プロンプトが空です。「タグ」から選んでください。</span>';
+  }
   function renderOut() {
     [['P', buildPos()], ['N', buildNeg()]].forEach(([k, s]) => {
       $('#out' + k).textContent = s || '—';
@@ -118,38 +203,35 @@
       el.textContent = `約 ${n} トークン`;
       el.title = '75 トークンごとに区切って処理されます（目安）';
       el.classList.toggle('over', n > 75);
+      if (k === 'P') $('#trayTok').textContent = `約 ${n} トークン`;
     });
   }
-  function renderLoraActive() {
-    const l = S.pos.filter(P.isLora);
-    $('#loraActive').innerHTML = l.length ? l.map(i => chipHtml(i, 'pos')).join('') : '<span class="empty">なし</span>';
-  }
-  function renderGenSummary() {
-    const s = buildPos();
-    $('#genSummary').textContent = s ? s.replace(/\n/g, ' ') : 'プロンプトが空です。「タグ」からタグを選んでください。';
-  }
   function renderPrompt() {
-    renderCats(); renderPalette(); renderChips(); renderOut(); renderLoraActive(); renderGenSummary(); persistPrompt();
+    renderCats(); markPalette(); renderChips(); renderOut(); renderGen(); persistPrompt();
   }
 
-  function toggleTag(en, type) {
-    const other = type === 'pos' ? 'neg' : 'pos';
-    const i = S[type].findIndex(x => x.t === en);
-    if (i >= 0) S[type].splice(i, 1);
-    else {
+  function recordRecent(t) {
+    if (P.isLora({ t })) return;
+    S.recent = [t].concat(S.recent.filter(x => x !== t)).slice(0, 60);
+    save('recent', S.recent);
+  }
+  // 押したタグを入れる・外す。type は入れたい側
+  function pressTag(en, type) {
+    const inPos = S.pos.some(x => x.t === en), inNeg = S.neg.some(x => x.t === en);
+    if ((type === 'pos' && inPos) || (type === 'neg' && inNeg)) {
+      S[type] = S[type].filter(x => x.t !== en);
+    } else {
+      const other = type === 'pos' ? 'neg' : 'pos';
+      const prev = S[other].find(x => x.t === en);
       S[other] = S[other].filter(x => x.t !== en);
-      S[type].push({ t: en, w: 1 });
+      S[type].push({ t: en, w: prev ? prev.w : 1 });
+      recordRecent(en);
     }
     renderPrompt();
   }
-  function addItems(type, items) {
-    items.forEach(it => {
-      const other = type === 'pos' ? 'neg' : 'pos';
-      S[other] = S[other].filter(x => x.t !== it.t);
-      const ex = S[type].find(x => x.t === it.t);
-      if (ex) ex.w = it.w; else S[type].push({ t: it.t, w: it.w });
-    });
-    renderPrompt();
+  function defaultType(en) {
+    if (S.cat === 'recent' || S.q.trim()) { const i = P.lookup(en); return i && i.cat === 'negative' ? 'neg' : 'pos'; }
+    return catOf(S.cat) && catOf(S.cat).negative ? 'neg' : 'pos';
   }
 
   // ── プリセット ──
@@ -165,78 +247,31 @@
     toast(`「${name}」を読み込みました`);
   }
 
-  // ── 自由入力（日本語は翻訳） ──
-  let myPending = null, myTimer = null;
-  const hasJa = s => /[぀-ヿ㐀-鿿]/.test(s);
+  // ── 翻訳（辞書で見つからない日本語だけ） ──
   async function translate(text) {
     const r = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=ja|en');
     const d = await r.json();
     if (d.responseStatus !== 200) throw new Error('translate');
     return d.responseData.translatedText.toLowerCase().replace(/[.。]$/, '').trim();
   }
-  function onMyInput() {
-    const v = $('#myInput').value.trim();
-    clearTimeout(myTimer);
-    if (!v) { myPending = null; $('#myPreview').textContent = ''; return; }
-    if (!hasJa(v)) { myPending = { en: v, ja: v }; $('#myPreview').textContent = ''; return; }
-    myPending = null;
-    $('#myPreview').textContent = '翻訳中…';
-    myTimer = setTimeout(async () => {
-      try {
-        const en = await translate(v);
-        if ($('#myInput').value.trim() !== v) return;
-        myPending = { en, ja: v };
-        $('#myPreview').textContent = '→ ' + en;
-      } catch (e) {
-        myPending = null;
-        $('#myPreview').textContent = '翻訳できませんでした。英語で入力してください。';
-      }
-    }, 500);
-  }
-  function myResolved() {
-    const v = $('#myInput').value.trim();
-    if (!v) return null;
-    if (myPending) return myPending;
-    if (!hasJa(v)) return { en: v, ja: v };
-    toast('翻訳が終わるまでお待ちください');
-    return null;
-  }
-  function myAdd(type) {
-    const r = myResolved(); if (!r) return;
-    const items = P.parse(r.en);
-    if (r.ja !== r.en && items.length === 1 && !P.lookup(items[0].t)) P.indexTag(items[0].t, r.ja, null, true);
-    addItems(type, items);
-    $('#myInput').value = ''; myPending = null; $('#myPreview').textContent = '';
-  }
-  function mySave() {
-    const r = myResolved(); if (!r) return;
-    openPick('保存先のカテゴリ', `<div class="pick-grid">${DATA.categories.map(c => `<button class="btn sm" data-pickcat="${c.id}">${esc(c.name)}</button>`).join('')}</div>`, e => {
-      const b = e.target.closest('[data-pickcat]'); if (!b) return false;
-      const cat = b.dataset.pickcat;
-      const list = S.lib.mytags[cat] = S.lib.mytags[cat] || [];
-      if (!list.some(x => x[0] === r.en)) list.push([r.en, r.ja]);
-      P.indexTag(r.en, r.ja, cat, true);
-      libChanged();
-      const type = DATA.categories.find(c => c.id === cat).negative ? 'neg' : 'pos';
-      if (!S[type].some(x => x.t === r.en)) S[type].push({ t: r.en, w: 1 });
-      S.cat = cat; S.q = ''; $('#search').value = '';
-      $('#myInput').value = ''; myPending = null; $('#myPreview').textContent = '';
-      renderPrompt();
-      toast(`「${r.ja}」をマイタグに保存しました`);
-      return true;
-    });
+  async function runTranslate() {
+    const q = S.q.trim();
+    S.tr = { q, state: 'busy' }; renderPalette();
+    try { const en = await translate(q); if (S.q.trim() === q) S.tr = { q, state: 'ok', en }; }
+    catch (e) { if (S.q.trim() === q) S.tr = { q, state: 'error' }; }
+    if (S.q.trim() === q) renderPalette();
   }
 
   // ── 汎用の選択ダイアログ ──
   let pickHandler = null;
   function openPick(title, html, handler) {
     $('#pickTitle').textContent = title; $('#pickBody').innerHTML = html; pickHandler = handler;
-    $('#dlgPick').showModal();
+    if (!$('#dlgPick').open) $('#dlgPick').showModal();
   }
   $('#pickBody').addEventListener('click', e => { if (pickHandler && pickHandler(e)) $('#dlgPick').close(); });
   $('#pickBody').addEventListener('submit', e => e.preventDefault());
 
-  // ── ライブラリ（マイタグ・プリセット）の同期 ──
+  // ── ライブラリ（マイタグ・プリセット・カテゴリ）の同期 ──
   let libTimer = null;
   function libChanged() {
     S.lib.updated = Date.now();
@@ -249,13 +284,86 @@
     try {
       const remote = await Api.library();
       if (remote && remote.updated > S.lib.updated) {
-        S.lib = Object.assign({ mytags: {}, presets: [] }, remote);
-        save('lib', S.lib); indexMyTags(); renderPresets(); renderPrompt();
+        S.lib = Object.assign({ mytags: {}, presets: [], cats: [] }, remote);
+        save('lib', S.lib); indexMyTags(); renderPresets(); renderCats(); renderPalette(); renderPrompt();
       } else if (S.lib.updated > ((remote && remote.updated) || 0)) {
         await Api.saveLibrary(S.lib);
       }
     } catch (e) { /* 古いホストなど。同期しない */ }
   }
+
+  // マイタグに登録（カテゴリと日本語名を選ぶ）
+  function registerMyTag(en, after) {
+    const info = P.lookup(en) || {};
+    let cur = Object.keys(S.lib.mytags).find(c => S.lib.mytags[c].some(x => x[0] === en));
+    let cat = cur || info.cat || (S.cat !== 'recent' && catOf(S.cat) ? S.cat : 'other');
+    const ja0 = cur ? S.lib.mytags[cur].find(x => x[0] === en)[1] : info.ja && info.ja !== en ? info.ja : '';
+    const grid = () => visibleCats().map(c => `<button type="button" class="btn sm ${c.id === cat ? 'on' : ''}" data-pickcat="${esc(c.id)}">${esc(c.name)}</button>`).join('');
+    openPick('マイタグに登録', `<p class="note"><code>${esc(en)}</code></p>
+      <div class="field"><label for="mtJa">日本語名</label><input class="input" id="mtJa" value="${esc(ja0)}" placeholder="空なら英語のまま表示"></div>
+      <div class="field"><label>カテゴリ</label><div class="pick-grid" id="mtCats">${grid()}</div></div>
+      <div class="row2">${cur ? '<button type="button" class="btn danger" data-mtdel>マイタグから外す</button>' : ''}<button type="button" class="btn primary" data-mtsave>登録</button></div>`, e => {
+      const c = e.target.closest('[data-pickcat]');
+      if (c) { cat = c.dataset.pickcat; $('#mtCats').innerHTML = grid(); return false; }
+      const del = e.target.closest('[data-mtdel]');
+      if (del) {
+        S.lib.mytags[cur] = S.lib.mytags[cur].filter(x => x[0] !== en);
+        libChanged(); renderPalette(); renderPrompt(); toast('マイタグから外しました');
+        return true;
+      }
+      if (!e.target.closest('[data-mtsave]')) return false;
+      const ja = $('#mtJa').value.trim();
+      Object.keys(S.lib.mytags).forEach(k => { S.lib.mytags[k] = S.lib.mytags[k].filter(x => x[0] !== en); });
+      (S.lib.mytags[cat] = S.lib.mytags[cat] || []).push([en, ja || en]);
+      P.indexTag(en, ja || en, cat, true);
+      libChanged(); renderPalette(); renderPrompt();
+      toast(`「${ja || en}」を ${catOf(cat).name} に登録しました`);
+      if (after) after();
+      return true;
+    });
+  }
+
+  // ── タグの操作ダイアログ ──
+  let tagCtx = null;
+  function openTag(type, t) {
+    const it = S[type].find(x => x.t === t); if (!it) return;
+    tagCtx = { type, t };
+    const lora = P.isLora(it);
+    $('#tagJa').textContent = lora ? P.loraName(t) : P.jaLabel(t) || t;
+    $('#tagEn').textContent = lora ? 'LoRA' : t;
+    $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora;
+    $('#tagFlip').textContent = type === 'pos' ? 'ネガティブへ移す' : 'ポジティブへ移す';
+    $('#tagFlip').className = 'btn ' + (type === 'pos' ? 'neg' : 'pos');
+    const mine = Object.values(S.lib.mytags).some(l => l.some(x => x[0] === t));
+    $('#tagMine').textContent = mine ? 'マイタグの設定を変える' : 'カテゴリ・日本語名を設定してマイタグに登録';
+    $('#tagPre').innerHTML = WPRESETS.map(w => `<button data-w="${w}">${P.fmtW(w)}</button>`).join('');
+    syncTagW(it.w);
+    $('#dlgTag').showModal();
+  }
+  function syncTagW(w) {
+    $('#tagW').textContent = P.fmtW(w);
+    $('#tagRange').value = w;
+    $$('#tagPre button').forEach(b => b.classList.toggle('on', P.round(+b.dataset.w) === P.round(w)));
+  }
+  function setTagW(w) {
+    if (!tagCtx) return;
+    const it = S[tagCtx.type].find(x => x.t === tagCtx.t); if (!it) return;
+    it.w = Math.min(2, Math.max(0, P.round(w)));
+    syncTagW(it.w); renderPrompt();
+  }
+  $('#tagRange').addEventListener('input', e => setTagW(parseFloat(e.target.value)));
+  $('#tagPre').addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (b) setTagW(+b.dataset.w); });
+  $('#tagFlip').addEventListener('click', () => {
+    const { type, t } = tagCtx, other = type === 'pos' ? 'neg' : 'pos';
+    const it = S[type].find(x => x.t === t);
+    S[type] = S[type].filter(x => x.t !== t); S[other] = S[other].filter(x => x.t !== t).concat(it ? [it] : []);
+    renderPrompt(); $('#dlgTag').close();
+  });
+  $('#tagRemove').addEventListener('click', () => {
+    S[tagCtx.type] = S[tagCtx.type].filter(x => x.t !== tagCtx.t);
+    renderPrompt(); renderLoraItems(); $('#dlgTag').close();
+  });
+  $('#tagMine').addEventListener('click', () => { const t = tagCtx.t; $('#dlgTag').close(); registerMyTag(t); });
 
   // ── コピー ──
   async function copyText(s) {
@@ -268,16 +376,30 @@
     ta.remove();
     return ok;
   }
+  async function copyPrompt(which) {
+    const s = which === 'pos' ? buildPos() : buildNeg();
+    if (!s) { toast('コピーするタグがありません'); return; }
+    toast(await copyText(s) ? (which === 'pos' ? 'ポジティブをコピーしました' : 'ネガティブをコピーしました') : 'コピーできませんでした。出力欄を長押しして選択してください');
+  }
 
   // ── 接続 ──
   function setConnPill(state, text) {
     $('#connDot').className = 'dot ' + state;
     $('#connText').textContent = text;
   }
+  let offlineMsg = null;
   function showOffline(msg) {
-    $('#genOffline').hidden = !msg;
-    if (msg) $('#genOfflineMsg').textContent = msg;
-    $('#btnGenerate').disabled = !!msg || !!S.job;
+    offlineMsg = msg;
+    $$('[data-offline]').forEach(el => {
+      el.hidden = !msg;
+      if (msg) el.innerHTML = `<p>${esc(msg)}</p><button class="btn sm" data-act="retry">再接続</button><button class="btn sm" data-act="settings">接続設定</button>`;
+    });
+    syncGenButtons();
+  }
+  function syncGenButtons() {
+    $$('[data-generate]').forEach(b => { b.disabled = !!offlineMsg || !!S.job; b.textContent = S.job ? '生成中…' : '生成する'; });
+    $$('[data-stop]').forEach(b => { b.hidden = !S.job; });
+    $('#bnGen').hidden = !S.job;
   }
   async function connect() {
     if (!Api.configured()) {
@@ -291,7 +413,7 @@
     try {
       const info = await Api.info();
       S.info = info; S.online = true;
-      fillGenSelects();
+      renderGen();
       if (info.forge.ok) {
         setConnPill('ok', info.host_local ? 'このPC・Forge 接続中' : 'ホスト・Forge 接続中');
         showOffline(null);
@@ -306,94 +428,157 @@
       }
     } catch (e) {
       S.online = false;
-      if (e.kind === 'auth' && !Api.conn.key) { setConnPill('warn', 'アクセスキーを入力してください'); showOffline('このホストに接続するにはアクセスキーが必要です。右上の表示を押して入力してください。'); }
+      if (e.kind === 'auth' && !Api.conn.key) { setConnPill('warn', 'アクセスキーを入力してください'); showOffline('このホストに接続するにはアクセスキーが必要です。「接続設定」から入力してください。'); }
       else if (e.kind === 'auth') { setConnPill('ng', 'アクセスキーが違います'); showOffline('アクセスキーが違います。接続設定を確認してください。'); }
       else { setConnPill('ng', '接続できません'); showOffline('ホストPCに接続できません。PC の Prompt Atelier が起動しているか、Tailscale がオンになっているかを確認してください。'); }
     }
   }
 
   // ── 生成設定 ──
+  const modelBase = m => (/xl|pony|illustrious|noob/i.test(m || '') ? 1024 : 512);
+  const curBase = () => (S.gen.base === 'auto' ? modelBase(S.gen.model) : +S.gen.base);
+  function curSize() {
+    const g = S.gen;
+    if (g.aspect === 'custom') return [g.w, g.h];
+    const t = SIZE_TABLE[curBase()] || SIZE_TABLE[512];
+    return t[g.aspect] || t['2:3'];
+  }
   function opts(list, cur) {
     const l = list.slice();
     if (cur && !l.includes(cur)) l.unshift(cur);
     return l.map(v => `<option ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
   }
-  function fillGenSelects() {
-    const info = S.info || { models: [], samplers: [], schedulers: [] };
+  function genMainHtml(dock) {
+    const info = S.info || {};
     const models = info.models || [];
-    if (!S.gen.model || (models.length && !models.includes(S.gen.model))) S.gen.model = info.current_model || models[0] || '';
-    $('#gModel').innerHTML = models.length ? opts(models, S.gen.model) : `<option>${esc(S.gen.model || '（未取得）')}</option>`;
-    $('#gSampler').innerHTML = opts(info.samplers && info.samplers.length ? info.samplers : ['Euler a', 'Euler', 'DPM++ 2M', 'DPM++ SDE'], S.gen.sampler);
-    $('#gScheduler').innerHTML = opts(info.schedulers && info.schedulers.length ? info.schedulers : ['Automatic', 'Karras', 'Exponential'], S.gen.scheduler);
+    if (!S.gen.model || (models.length && !models.includes(S.gen.model))) S.gen.model = info.current_model || models[0] || S.gen.model;
+    const g = S.gen, [w, h] = curSize();
+    const loras = S.pos.filter(P.isLora);
+    const model = `<div class="field"><label>モデル</label><select class="input" data-g="model" aria-label="モデル">${models.length ? opts(models, g.model) : `<option>${esc(g.model || '（未取得）')}</option>`}</select></div>`;
+    const lora = dock
+      ? `<button class="btn sm" data-act="lora">LoRA${loras.length ? ` ${loras.length} 個` : ' を追加'}</button>`
+      : `<div class="field"><div class="lab">LoRA</div><div class="lora-row">${loras.map(i => chipHtml(i, 'pos')).join('')}<button class="btn sm" data-act="lora">＋ LoRA</button></div></div>`;
+    const asp = ASPECTS.map(a => {
+      const [aw, ah] = a.split(':').map(Number), k = 14 / Math.max(aw, ah);
+      return `<button class="asp ${g.aspect === a ? 'on' : ''}" data-asp="${a}" title="${(SIZE_TABLE[curBase()] || SIZE_TABLE[512])[a].join('×')}"><i style="width:${Math.round(aw * k)}px;height:${Math.round(ah * k)}px"></i>${a}</button>`;
+    }).join('');
+    const aspects = `<div class="field"><div class="lab">縦横比<span class="size-t">${w}×${h}</span></div><div class="aspects">${asp}</div></div>`;
+    const count = `<div class="field"><label>枚数</label><div class="seg">${COUNTS.map(n => `<button data-n="${n}" class="${g.batch === n ? 'on' : ''}">${n}</button>`).join('')}</div></div>`;
+    return model + lora + aspects + count;
+  }
+  function advHtml() {
+    const info = S.info || {}, g = S.gen, [w, h] = curSize();
+    const samplers = info.samplers && info.samplers.length ? info.samplers : ['Euler a', 'Euler', 'DPM++ 2M', 'DPM++ SDE'];
+    const scheds = info.schedulers && info.schedulers.length ? info.schedulers : ['Automatic', 'Karras', 'Exponential'];
+    const baseOpt = [['auto', `自動（このモデルは ${modelBase(g.model)}）`], ['512', '512（SD1.5）'], ['768', '768'], ['1024', '1024（SDXL）']]
+      .map(([v, l]) => `<option value="${v}" ${String(g.base) === v ? 'selected' : ''}>${l}</option>`).join('');
+    return `<div class="advgrid">
+      <div class="field"><label>ステップ数</label><input class="input num" type="number" min="1" max="150" data-g="steps" value="${g.steps}"></div>
+      <div class="field"><label>CFG</label><input class="input num" type="number" min="1" max="30" step="0.5" data-g="cfg" value="${g.cfg}"></div>
+      <div class="field"><label>サンプラー</label><select class="input" data-g="sampler">${opts(samplers, g.sampler)}</select></div>
+      <div class="field"><label>スケジューラ</label><select class="input" data-g="scheduler">${opts(scheds, g.scheduler)}</select></div>
+      <div class="field wide"><label>シード（-1 でランダム）</label><div class="seed"><input class="input num" type="number" data-g="seed" value="${g.seed}"><button class="btn sm" data-act="seedRandom">ランダム</button><button class="btn sm" data-act="seedLast">前回</button></div></div>
+      <div class="field"><label>基準サイズ</label><select class="input" data-g="base">${baseOpt}</select></div>
+      <div class="field"><label>幅 × 高さ（直接指定）</label><div class="wh"><input class="input num" type="number" step="8" min="64" max="2048" data-g="w" value="${w}">×<input class="input num" type="number" step="8" min="64" max="2048" data-g="h" value="${h}"></div></div>
+    </div>`;
   }
   function renderGen() {
+    $('#genMain').innerHTML = genMainHtml(false);
+    $('#genDock').innerHTML = genMainHtml(true);
+    $$('[data-advslot]').forEach(el => { el.innerHTML = advHtml(); });
     const g = S.gen;
-    $('#gW').value = g.w; $('#gH').value = g.h; $('#gSteps').value = g.steps; $('#gCfg').value = g.cfg;
-    $('#gSeed').value = g.seed; $('#gBatch').value = String(g.batch);
-    $('#sizes').innerHTML = SIZES.map(([w, h]) => `<button class="size ${w === g.w && h === g.h ? 'on' : ''}" data-size="${w}x${h}">${w}×${h}</button>`).join('');
-    fillGenSelects();
+    $$('[data-advsum]').forEach(el => { el.textContent = `${g.steps} steps · CFG ${g.cfg} · ${g.sampler} · ${g.seed < 0 ? 'シード ランダム' : 'シード ' + g.seed}`; });
   }
-  function readGen() {
-    const n = (id, d) => { const v = parseFloat($(id).value); return isNaN(v) ? d : v; };
-    const g = S.gen;
-    g.w = Math.round(n('#gW', g.w) / 8) * 8; g.h = Math.round(n('#gH', g.h) / 8) * 8;
-    g.steps = Math.round(n('#gSteps', g.steps)); g.cfg = n('#gCfg', g.cfg);
-    g.seed = Math.round(n('#gSeed', -1)); g.batch = parseInt($('#gBatch').value, 10) || 1;
-    g.model = $('#gModel').value; g.sampler = $('#gSampler').value; g.scheduler = $('#gScheduler').value;
-    save('gen', g);
+  function setGen(key, val) {
+    const g = S.gen, num = parseFloat(val);
+    if (key === 'w' || key === 'h') {
+      const [w, h] = curSize();
+      g.w = w; g.h = h;
+      g[key] = isNaN(num) ? g[key] : Math.min(2048, Math.max(64, Math.round(num / 8) * 8));
+      g.aspect = 'custom';
+    } else if (key === 'steps') g.steps = isNaN(num) ? g.steps : Math.min(150, Math.max(1, Math.round(num)));
+    else if (key === 'cfg') g.cfg = isNaN(num) ? g.cfg : num;
+    else if (key === 'seed') g.seed = isNaN(num) ? -1 : Math.round(num);
+    else g[key] = val;
+    save('gen', g); renderGen();
   }
+  document.addEventListener('change', e => {
+    const el = e.target.closest('[data-g]'); if (el) setGen(el.dataset.g, el.value);
+  });
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-asp]');
+    if (a) { S.gen.aspect = a.dataset.asp; save('gen', S.gen); renderGen(); return; }
+    const n = e.target.closest('[data-n]');
+    if (n) { S.gen.batch = +n.dataset.n; save('gen', S.gen); renderGen(); return; }
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      const k = act.dataset.act;
+      if (k === 'lora') openLora(false);
+      else if (k === 'seedRandom') setGen('seed', -1);
+      else if (k === 'seedLast') { if (S.lastSeed == null) toast('まだ生成していません'); else { setGen('seed', S.lastSeed); toast(`シード ${S.lastSeed} を使います`); } }
+      else if (k === 'retry') connect();
+      else if (k === 'settings') openSettings();
+      else if (k === 'translate') runTranslate();
+      return;
+    }
+    const go = e.target.closest('[data-go]');
+    if (go) { setView(go.dataset.go); return; }
+    const cp = e.target.closest('[data-copy]');
+    if (cp) { copyPrompt(cp.dataset.copy); return; }
+    const gen = e.target.closest('[data-generate]');
+    if (gen) { generate(); return; }
+    const stop = e.target.closest('[data-stop]');
+    if (stop) { Api.interrupt().then(() => setProg(null, '中断しています…')).catch(err => toast(err.message)); return; }
+    const chip = e.target.closest('.chip[data-t]');
+    if (chip) { openTag(chip.dataset.type, chip.dataset.t); return; }
+  });
 
   // ── 生成 ──
   let pollTimer = null;
   async function generate() {
     if (S.job) return;
-    readGen();
     const prompt = buildPos();
     if (!prompt) { toast('ポジティブプロンプトが空です'); return; }
-    const g = S.gen;
+    const g = S.gen, [w, h] = curSize();
     const body = {
-      prompt, negative_prompt: buildNeg(), width: g.w, height: g.h, steps: g.steps, cfg_scale: g.cfg,
+      prompt, negative_prompt: buildNeg(), width: w, height: h, steps: g.steps, cfg_scale: g.cfg,
       sampler_name: g.sampler, scheduler: g.scheduler, seed: g.seed, batch_size: g.batch, model: g.model,
       items: { pos: S.pos, neg: S.neg },
     };
-    $('#btnGenerate').disabled = true;
+    $$('[data-generate]').forEach(b => { b.disabled = true; });
     try {
       const r = await Api.generate(body);
       S.job = r.job_id; save('job', S.job);
-      startProgressUI();
       pollJob();
     } catch (e) {
-      $('#btnGenerate').disabled = false;
+      syncGenButtons();
       toast('生成を開始できません：' + e.message, 3500);
     }
   }
-  function startProgressUI() {
-    $('#progress').hidden = false; $('#btnStop').hidden = false; $('#btnGenerate').disabled = true;
-    $('#btnGenerate').textContent = '生成中…'; $('#bnGen').hidden = false;
-    $('#progBar').style.width = '0%'; $('#progText').textContent = '順番待ち…';
+  function setProg(pct, text) {
+    $$('[data-progress]').forEach(el => { el.hidden = false; if (pct != null) el.querySelector('.bar i').style.width = pct + '%'; });
+    $$('[data-progress] .prog-t, [data-progtext]').forEach(el => { el.textContent = text; });
   }
   function endProgressUI() {
-    $('#progress').hidden = true; $('#btnStop').hidden = true;
-    $('#btnGenerate').textContent = '生成する'; $('#bnGen').hidden = true;
-    $('#btnGenerate').disabled = !S.online || !(S.info && S.info.forge.ok);
+    $$('[data-progress]').forEach(el => { el.hidden = true; });
+    $$('[data-progtext]').forEach(el => { el.textContent = ''; });
+    syncGenButtons();
   }
   function pollJob() {
     clearTimeout(pollTimer);
     if (!S.job) return;
-    startProgressUI();
+    syncGenButtons(); setProg(0, '順番待ち…');
     const tick = async () => {
       let j;
       try { j = await Api.job(S.job); } catch (e) {
         if (e.status === 404) { S.job = null; save('job', null); endProgressUI(); return; }
-        $('#progText').textContent = '接続が途切れました。再接続を試みています…（生成はホストで続いています）';
+        setProg(null, '接続が途切れました。再接続しています…（生成はホストで続いています）');
         pollTimer = setTimeout(tick, 3000); return;
       }
-      if (j.state === 'queued') {
-        $('#progText').textContent = j.queue_pos > 0 ? `順番待ち（前に ${j.queue_pos} 件）` : '開始待ち…';
-      } else if (j.state === 'running') {
+      if (j.state === 'queued') setProg(0, j.queue_pos > 0 ? `順番待ち（前に ${j.queue_pos} 件）` : '開始待ち…');
+      else if (j.state === 'running') {
         const pct = Math.round((j.progress || 0) * 100);
-        $('#progBar').style.width = pct + '%';
-        $('#progText').textContent = `${pct}%` + (j.eta ? `　残り約 ${Math.ceil(j.eta)} 秒` : '') + (j.step_text ? `　${j.step_text}` : '');
+        setProg(pct, `${pct}%` + (j.eta ? `　残り約 ${Math.ceil(j.eta)} 秒` : '') + (j.step_text ? `　${j.step_text}` : ''));
         if (j.preview) showLivePreview(j.preview);
       }
       if (['done', 'error', 'interrupted'].includes(j.state)) {
@@ -413,12 +598,15 @@
   }
   function showLivePreview(src) {
     let live = $('#results .live');
-    if (!live) { $('#results').innerHTML = '<img class="live" alt="生成途中のプレビュー">'; live = $('#results .live'); }
+    if (!live) { $('#results').innerHTML = '<img class="live shown" alt="生成途中のプレビュー">'; live = $('#results .live'); }
     live.src = src;
   }
   function renderResults() {
-    $('#results').innerHTML = S.lastResults.map((r, i) => `<img src="${esc(Api.imageUrl(r.file, false))}" data-ri="${i}" alt="生成画像 ${i + 1}" loading="lazy">`).join('');
+    const imgs = S.lastResults.map((r, i) => `<img src="${esc(Api.imageUrl(r.file, false))}" data-ri="${i}" alt="生成画像 ${i + 1}" loading="lazy">`).join('');
+    $('#results').innerHTML = imgs;
+    $('#thumbs').innerHTML = S.lastResults.slice(0, 8).map((r, i) => `<img src="${esc(Api.imageUrl(r.file, true))}" data-ri="${i}" alt="生成画像 ${i + 1}">`).join('');
   }
+  ['#results', '#thumbs'].forEach(id => $(id).addEventListener('click', e => { const i = e.target.closest('[data-ri]'); if (i) openViewer(S.lastResults, +i.dataset.ri); }));
 
   // ── ギャラリー ──
   const PAGE = 60;
@@ -444,6 +632,7 @@
   function openViewer(list, idx) { vList = list; vIdx = idx; renderViewer(); if (!$('#dlgView').open) $('#dlgView').showModal(); }
   function renderViewer() {
     const r = vList[vIdx]; if (!r) { $('#dlgView').close(); return; }
+    $('#vImgWrap').classList.toggle('hide', !!S.prefs.blur);
     $('#vImg').src = Api.imageUrl(r.file, false);
     $('#vPos').textContent = `${vIdx + 1} / ${vList.length}`;
     $('#vPrev').disabled = vIdx <= 0; $('#vNext').disabled = vIdx >= vList.length - 1;
@@ -456,15 +645,16 @@
     $('#vSave').textContent = Api.isAndroid ? '端末に保存' : 'フォルダを開く';
     $('#vSave').hidden = !Api.isAndroid && !(S.info && S.info.host_local);
   }
+  $('#vImgWrap').addEventListener('click', () => $('#vImgWrap').classList.remove('hide'));
   function reuse(r, withSeed) {
     S.pos = r.items && r.items.pos ? r.items.pos.map(x => Object.assign({}, x)) : P.parse(r.prompt);
     S.neg = r.items && r.items.neg ? r.items.neg.map(x => Object.assign({}, x)) : P.parse(r.negative_prompt);
-    Object.assign(S.gen, {
-      w: r.width, h: r.height, steps: r.steps, cfg: r.cfg_scale, sampler: r.sampler_name, scheduler: r.scheduler,
-      model: r.model || S.gen.model, seed: withSeed ? r.seed : -1,
-    });
-    save('gen', S.gen);
-    renderGen(); renderPrompt();
+    const g = S.gen;
+    Object.assign(g, { steps: r.steps, cfg: r.cfg_scale, sampler: r.sampler_name, scheduler: r.scheduler, model: r.model || g.model, seed: withSeed ? r.seed : -1 });
+    const [w, h] = curSize();
+    if (w !== r.width || h !== r.height) { g.aspect = 'custom'; g.w = r.width; g.h = r.height; }
+    save('gen', g);
+    renderPrompt();
     $('#dlgView').close();
     setView(mobile() ? 'gen' : 'tags');
     toast(withSeed ? 'シードを固定して設定を読み込みました' : '設定を読み込みました');
@@ -498,7 +688,7 @@
 
   // ── LoRA ──
   async function openLora(refresh) {
-    $('#dlgLora').open || $('#dlgLora').showModal();
+    if (!$('#dlgLora').open) $('#dlgLora').showModal();
     if (!S.online) { $('#loraItems').innerHTML = '<p class="empty">ホストPCに接続すると LoRA の一覧を読み込めます。</p>'; return; }
     if (!S.loras || refresh) {
       $('#loraItems').innerHTML = '<p class="empty">読み込み中…</p>';
@@ -507,12 +697,23 @@
     renderLoraItems();
   }
   function renderLoraItems() {
+    if (!$('#dlgLora').open) return;
     const q = $('#loraSearch').value.trim().toLowerCase();
     const active = new Set(S.pos.filter(P.isLora).map(i => P.loraName(i.t)));
     const list = (S.loras || []).filter(l => !q || l.name.toLowerCase().includes(q) || (l.alias || '').toLowerCase().includes(q));
     $('#loraItems').innerHTML = list.length
-      ? list.map(l => `<button class="lora-item" data-lora="${esc(l.name)}"><span class="nm">${esc(l.name)}</span>${active.has(l.name) ? '<span class="on">追加済み</span>' : ''}</button>`).join('')
+      ? list.map(l => `<button class="lora-item" data-lora="${esc(l.name)}"><span class="nm">${esc(l.name)}</span>${active.has(l.name) ? '<span class="on">追加済み（押すと外す）</span>' : ''}</button>`).join('')
       : '<p class="empty">LoRA が見つかりません。</p>';
+  }
+
+  // ── 読み込み・まとめて登録 ──
+  function renderImportNew(tags) {
+    if (!tags.length) { $('#impNew').innerHTML = ''; return; }
+    const catOpts = visibleCats().map(c => `<option value="${esc(c.id)}" ${c.id === 'other' ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    $('#impNew').innerHTML = `<section><h3>辞書にないタグ（${tags.length} 個）</h3>
+      <p class="note">チェックしたタグをマイタグに登録します。日本語名は空でもかまいません。</p>
+      <div class="newtags">${tags.map(t => `<label class="newtag" data-nt="${esc(t)}"><input type="checkbox" checked><code title="${esc(t)}">${esc(t)}</code><input class="input" placeholder="日本語名"><select class="input">${catOpts}</select></label>`).join('')}</div>
+      <div class="row"><button class="btn primary" id="impReg">まとめて登録</button></div></section>`;
   }
 
   // ── 設定ダイアログ ──
@@ -521,7 +722,9 @@
     $('#sBase').value = c.base; $('#sKey').value = c.key; $('#sTestMsg').textContent = '';
     const local = S.info && S.info.host_local;
     $('#setRemote').hidden = !!local; $('#setHost').hidden = !local;
-    $('#dlgSettings').showModal();
+    $('#pAdult').checked = S.prefs.adult; $('#pBlur').checked = S.prefs.blur; $('#pEn').checked = S.prefs.en;
+    renderCustomCats(); renderDictInfo();
+    if (!$('#dlgSettings').open) $('#dlgSettings').showModal();
     if (local) {
       try {
         const h = await Api.hostInfo();
@@ -531,62 +734,99 @@
       } catch (e) { $('#hMsg').textContent = e.message; }
     }
   }
+  function renderCustomCats() {
+    $('#customCats').innerHTML = S.lib.cats.map(c => `<div class="ccat" data-cc="${esc(c.id)}"><input class="input" value="${esc(c.name)}" maxlength="16" aria-label="カテゴリ名"><button class="btn sm danger" data-ccdel>削除</button></div>`).join('')
+      || '<p class="note">まだありません。</p>';
+  }
+  function renderDictInfo() {
+    $('#dictInfo').textContent = P.dictState === 'ready' ? `タグ辞書：${P.dictSize.toLocaleString()} 語（Danbooru のタグ。日本語名の一部は自動で付けたものです）`
+      : P.dictState === 'error' ? 'タグ辞書を読み込めませんでした。手選びのタグとマイタグは使えます。' : 'タグ辞書を読み込んでいます…';
+  }
+  function setPref(k, v) {
+    S.prefs[k] = v; save('prefs', S.prefs);
+    $('#app').classList.toggle('blur', !!S.prefs.blur);
+    $('#enToggle').setAttribute('aria-pressed', String(!!S.prefs.en));
+    if (k === 'adult' && !v && catOf(S.cat) && catOf(S.cat).adult) S.cat = 'quality';
+    renderCats(); renderPalette(); renderChips();
+  }
 
-  // ── イベント ──
+  // ── イベント：タグ ──
   $('#cats').addEventListener('click', e => {
     const b = e.target.closest('.cat'); if (!b) return;
-    S.cat = b.dataset.cat; S.q = ''; $('#search').value = '';
-    const neg = DATA.categories.find(c => c.id === S.cat).negative;
-    setMode(neg ? 'neg' : 'pos');
-    renderCats(); renderPalette();
+    S.cat = b.dataset.cat; save('cat', S.cat);
+    S.q = ''; $('#search').value = ''; S.tr = null;
+    renderCats(); renderHint(); renderPalette();
     $('#palette').scrollTop = 0;
+    if (mobile()) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
   });
-  $('#search').addEventListener('input', e => { S.q = e.target.value; renderCats(); renderPalette(); });
-  function setMode(m) { S.mode = m; $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); }
-  $('#modeSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.m); });
+  let searchTimer = null;
+  $('#search').addEventListener('input', e => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { S.q = e.target.value; S.tr = null; renderCats(); renderHint(); renderPalette(); $('#palette').scrollTop = 0; }, 120);
+  });
+  $('#enToggle').addEventListener('click', () => setPref('en', !S.prefs.en));
 
-  $('#palette').addEventListener('click', e => {
-    const d = e.target.closest('[data-del]');
-    if (d) {
-      const en = d.closest('.tag').dataset.en, cat = d.dataset.del;
-      S.lib.mytags[cat] = (S.lib.mytags[cat] || []).filter(x => x[0] !== en);
-      libChanged(); renderPalette(); toast('マイタグから削除しました');
-      return;
-    }
-    const b = e.target.closest('.tag'); if (b) toggleTag(b.dataset.en, S.mode);
+  // タップ＝ポジティブ、長押し・右クリック＝ネガティブ
+  let lp = null, lpFired = 0;
+  const pal = $('#palette');
+  pal.addEventListener('pointerdown', e => {
+    const b = e.target.closest('.tag'); if (!b || e.button > 0) return;
+    lp = { b, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+      lpFired = Date.now(); b.classList.remove('press');
+      if (navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* 無視 */ }
+      tagPicked(b, 'neg');
+    }, 450) };
+    b.classList.add('press');
   });
-  $('#palette').addEventListener('contextmenu', e => {
+  const lpCancel = () => { if (lp) { clearTimeout(lp.timer); lp.b.classList.remove('press'); lp = null; } };
+  pal.addEventListener('pointermove', e => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) lpCancel(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => pal.addEventListener(ev, lpCancel));
+  pal.addEventListener('scroll', lpCancel, { passive: true });
+  pal.addEventListener('click', e => {
+    const m = e.target.closest('[data-more]');
+    if (m) { S.dictShown[m.dataset.more] = (S.dictShown[m.dataset.more] || DICT_PAGE) + DICT_PAGE * 2; renderPalette(); return; }
     const b = e.target.closest('.tag'); if (!b) return;
-    e.preventDefault(); toggleTag(b.dataset.en, S.mode === 'pos' ? 'neg' : 'pos');
+    if (Date.now() - lpFired < 600) return;
+    tagPicked(b, null);
   });
-
-  function onChipClick(e) {
-    const chip = e.target.closest('.chip'); if (!chip) return;
-    const b = e.target.closest('button'); if (!b) return;
-    const { t, type } = chip.dataset;
-    const list = S[type], it = list.find(x => x.t === t); if (!it) return;
-    if ('rm' in b.dataset) S[type] = list.filter(x => x !== it);
-    else it.w = Math.min(2, Math.max(0, P.round(it.w + parseFloat(b.dataset.w))));
-    renderPrompt();
-  }
-  $('#chipsP').addEventListener('click', onChipClick);
-  $('#chipsN').addEventListener('click', onChipClick);
-  $('#loraActive').addEventListener('click', onChipClick);
-
-  $('.composer').addEventListener('click', async e => {
-    const c = e.target.closest('[data-clear]');
-    if (c) { S[c.dataset.clear] = []; renderPrompt(); return; }
-    const cp = e.target.closest('[data-copy]');
-    if (cp) {
-      const s = cp.dataset.copy === 'pos' ? buildPos() : buildNeg();
-      if (!s) { toast('コピーするタグがありません'); return; }
-      toast(await copyText(s) ? (cp.dataset.copy === 'pos' ? 'ポジティブをコピーしました' : 'ネガティブをコピーしました') : 'コピーできませんでした。出力欄を長押しして選択してください');
+  pal.addEventListener('contextmenu', e => {
+    const b = e.target.closest('.tag'); if (!b) return;
+    e.preventDefault();
+    if (Date.now() - lpFired < 800) return;
+    lpCancel(); tagPicked(b, 'neg');
+  });
+  function tagPicked(b, type) {
+    const en = b.dataset.en;
+    if (b.dataset.ja && !P.lookup(en)) P.indexTag(en, b.dataset.ja, null, false);
+    if (!type) {
+      if (S.pos.some(x => x.t === en)) type = 'pos';
+      else if (S.neg.some(x => x.t === en)) type = 'neg';
+      else type = defaultType(en);
     }
+    pressTag(en, type);
+  }
+
+  // チップ：ホイールで強さを変える（PC）
+  ['#chipsP', '#chipsN'].forEach(id => $(id).addEventListener('wheel', e => {
+    const c = e.target.closest('.chip[data-t]'); if (!c) return;
+    e.preventDefault();
+    const it = S[c.dataset.type].find(x => x.t === c.dataset.t); if (!it) return;
+    it.w = Math.min(2, Math.max(0, P.round(it.w + (e.deltaY < 0 ? 0.05 : -0.05))));
+    renderPrompt();
+  }, { passive: false }));
+
+  // プロンプト欄
+  $('#composer').addEventListener('click', e => {
+    const c = e.target.closest('[data-clear]');
+    if (c) { S[c.dataset.clear] = []; renderPrompt(); }
   });
   ['optSort', 'optUnderscore', 'optBreak'].forEach(id => $('#' + id).addEventListener('change', () => {
     S.opt = { sort: $('#optSort').checked, underscore: $('#optUnderscore').checked, brk: $('#optBreak').checked };
     save('opt', S.opt); renderPrompt();
   }));
+  $('#trayOpen').addEventListener('click', openSheet);
+  $('#closeSheet').addEventListener('click', closeSheet);
+  $('#app').addEventListener('click', e => { if (e.target === $('#app')) closeSheet(); });
 
   $('#presets').addEventListener('click', e => {
     const dp = e.target.closest('[data-delpreset]');
@@ -608,37 +848,31 @@
     }
   });
 
-  $('#myInput').addEventListener('input', onMyInput);
-  $('#myInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) myAdd(S.mode); });
-  $('#myAddPos').addEventListener('click', () => myAdd('pos'));
-  $('#myAddNeg').addEventListener('click', () => myAdd('neg'));
-  $('#mySave').addEventListener('click', mySave);
-
-  $('#btnImport').addEventListener('click', () => { $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg(); $('#dlgImport').showModal(); });
+  // 読み込み
+  $('#btnImport').addEventListener('click', () => { $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg(); $('#impNew').innerHTML = ''; $('#dlgImport').showModal(); });
   $('#impApply').addEventListener('click', () => {
     S.pos = P.parse($('#impPos').value); S.neg = P.parse($('#impNeg').value);
-    renderPrompt(); $('#dlgImport').close(); toast(`${S.pos.length + S.neg.length} 個のタグを読み込みました`);
+    S.pos.concat(S.neg).forEach(i => recordRecent(i.t));
+    renderPrompt();
+    const unknown = S.pos.concat(S.neg).filter(i => !P.isLora(i) && !P.lookup(i.t)).map(i => i.t);
+    toast(`${S.pos.length + S.neg.length} 個のタグを読み込みました`);
+    if (unknown.length) renderImportNew(unknown); else $('#dlgImport').close();
+  });
+  $('#impNew').addEventListener('click', e => {
+    if (!e.target.closest('#impReg')) return;
+    let n = 0;
+    $$('#impNew [data-nt]').forEach(row => {
+      if (!row.querySelector('input[type=checkbox]').checked) return;
+      const en = row.dataset.nt, ja = row.querySelector('input.input').value.trim() || en, cat = row.querySelector('select').value;
+      Object.keys(S.lib.mytags).forEach(k => { S.lib.mytags[k] = S.lib.mytags[k].filter(x => x[0] !== en); });
+      (S.lib.mytags[cat] = S.lib.mytags[cat] || []).push([en, ja]);
+      P.indexTag(en, ja, cat, true); n++;
+    });
+    if (n) { libChanged(); renderPalette(); renderPrompt(); toast(`${n} 個をマイタグに登録しました`); }
+    $('#dlgImport').close();
   });
 
-  // 生成設定
-  $('#sizes').addEventListener('click', e => {
-    const b = e.target.closest('[data-size]'); if (!b) return;
-    const [w, h] = b.dataset.size.split('x').map(Number);
-    $('#gW').value = w; $('#gH').value = h; readGen(); renderGen();
-  });
-  $('#swapWH').addEventListener('click', () => { const w = $('#gW').value; $('#gW').value = $('#gH').value; $('#gH').value = w; readGen(); renderGen(); });
-  ['#gW', '#gH', '#gSteps', '#gCfg', '#gSeed', '#gBatch', '#gModel', '#gSampler', '#gScheduler'].forEach(id => $(id).addEventListener('change', () => { readGen(); if (id === '#gW' || id === '#gH') renderGen(); }));
-  $('#seedRandom').addEventListener('click', () => { $('#gSeed').value = -1; readGen(); });
-  $('#seedLast').addEventListener('click', () => {
-    if (S.lastSeed == null) { toast('まだ生成していません'); return; }
-    $('#gSeed').value = S.lastSeed; readGen(); toast(`シード ${S.lastSeed} を使います`);
-  });
-  $('#btnGenerate').addEventListener('click', generate);
-  $('#btnStop').addEventListener('click', async () => { try { await Api.interrupt(); $('#progText').textContent = '中断しています…'; } catch (e) { toast(e.message); } });
-  $('#results').addEventListener('click', e => { const i = e.target.closest('[data-ri]'); if (i) openViewer(S.lastResults, +i.dataset.ri); });
-  $('#genRetry').addEventListener('click', connect);
-  $('#genOpenSettings').addEventListener('click', openSettings);
-  $('#btnLora').addEventListener('click', () => openLora(false));
+  // LoRA
   $('#loraRefresh').addEventListener('click', () => openLora(true));
   $('#loraSearch').addEventListener('input', renderLoraItems);
   $('#loraItems').addEventListener('click', e => {
@@ -648,6 +882,7 @@
     else S.pos.push({ t, w: 0.8 });
     renderPrompt(); renderLoraItems();
   });
+  $('#btnAdv').addEventListener('click', () => { renderGen(); $('#dlgAdv').showModal(); });
 
   // ギャラリー・ビューア
   $('#galGrid').addEventListener('click', e => { const b = e.target.closest('[data-gi]'); if (b) openViewer(S.gal, +b.dataset.gi); });
@@ -669,7 +904,7 @@
   });
   document.addEventListener('keydown', e => {
     if ($('#dlgView').open) { if (e.key === 'ArrowLeft') $('#vPrev').click(); if (e.key === 'ArrowRight') $('#vNext').click(); }
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('#btnGenerate').disabled) generate();
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) generate();
   });
 
   // 設定
@@ -697,24 +932,59 @@
     const b = e.target.closest('[data-copytext]'); if (!b) return;
     toast(await copyText($('#' + b.dataset.copytext).textContent) ? 'コピーしました' : 'コピーできませんでした');
   });
-
-  // 画面切り替え
-  $$('.bottomnav button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
-  $('#tnCreate').addEventListener('click', () => setView('tags'));
-  $('#tnGallery').addEventListener('click', () => setView('gallery'));
+  $('#pAdult').addEventListener('change', e => setPref('adult', e.target.checked));
+  $('#pBlur').addEventListener('change', e => setPref('blur', e.target.checked));
+  $('#pEn').addEventListener('change', e => setPref('en', e.target.checked));
+  $('#catAddForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = $('#catAddName').value.trim(); if (!name) return;
+    S.lib.cats.push({ id: 'c' + Date.now().toString(36), name });
+    $('#catAddName').value = '';
+    indexMyTags(); libChanged(); renderCustomCats(); renderCats();
+    toast(`カテゴリ「${name}」を追加しました`);
+  });
+  $('#customCats').addEventListener('change', e => {
+    const row = e.target.closest('[data-cc]'); if (!row) return;
+    const c = S.lib.cats.find(x => x.id === row.dataset.cc), name = e.target.value.trim();
+    if (!c || !name) return;
+    c.name = name; indexMyTags(); libChanged(); renderCats();
+  });
+  $('#customCats').addEventListener('click', e => {
+    const d = e.target.closest('[data-ccdel]'); if (!d) return;
+    const id = d.closest('[data-cc]').dataset.cc;
+    if (d.dataset.armed !== '1') { d.dataset.armed = '1'; d.textContent = 'もう一度押す'; return; }
+    const moved = S.lib.mytags[id] || [];
+    if (moved.length) S.lib.mytags.other = (S.lib.mytags.other || []).concat(moved);
+    delete S.lib.mytags[id];
+    S.lib.cats = S.lib.cats.filter(x => x.id !== id);
+    if (S.cat === id) S.cat = 'quality';
+    indexMyTags(); moved.forEach(([en, ja]) => P.indexTag(en, ja, 'other', true));
+    libChanged(); renderCustomCats(); renderCats(); renderPalette();
+    toast(moved.length ? `削除しました（マイタグ ${moved.length} 個は「その他」へ移しました）` : '削除しました');
+  });
 
   // Android の戻るボタン
   window.onAndroidBack = function () {
     const open = $$('dialog[open]');
     if (open.length) { open[open.length - 1].close(); return true; }
+    if ($('#app').classList.contains('sheet')) { closeSheet(); return true; }
+    if (S.q) { S.q = ''; $('#search').value = ''; renderCats(); renderHint(); renderPalette(); return true; }
     if (mobile() && S.view !== 'tags') { setView('tags'); return true; }
     return false;
   };
+  matchMedia('(max-width: 1000px)').addEventListener('change', () => { if (!mobile() && S.view === 'gen') setView('tags'); closeSheet(); });
 
   // ── 起動 ──
-  setMode('pos');
+  if (S.cat !== 'recent' && !catOf(S.cat)) S.cat = 'quality';
   $('#optSort').checked = S.opt.sort; $('#optUnderscore').checked = S.opt.underscore; $('#optBreak').checked = S.opt.brk;
-  renderPresets(); renderGen(); renderPrompt(); setView('tags');
+  $('#app').classList.toggle('blur', !!S.prefs.blur);
+  $('#enToggle').setAttribute('aria-pressed', String(!!S.prefs.en));
+  renderPresets(); renderHint(); renderPalette(); renderPrompt(); setView('tags'); showOffline(null);
+  P.loadDict('data/dict.json').then(() => {
+    // 古い保存データのタグを辞書の表記にそろえる
+    ['pos', 'neg'].forEach(k => { S[k].forEach(i => { if (!P.isLora(i)) i.t = P.canonical(i.t); }); });
+    renderPalette(); renderPrompt(); renderDictInfo();
+  }).catch(() => { renderPalette(); renderDictInfo(); });
   if (Api.isAndroid && !Api.configured()) setTimeout(openSettings, 300);
   connect();
   setInterval(() => { if (!S.job && document.visibilityState === 'visible') connect(); }, 60000);

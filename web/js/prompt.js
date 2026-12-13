@@ -1,29 +1,108 @@
-// プロンプトの組み立て・解析（画面に依存しない処理）
+// プロンプトの組み立て・解析と、タグ辞書の検索（画面に依存しない処理）
 (function () {
-  const CATS = window.TAG_DATA.categories;
+  const DATA = window.TAG_DATA;
   const ORDER = {};      // カテゴリID → 出力順
   const BLOCK = {};      // カテゴリID → BREAK で区切るブロック番号
-  const BLOCKS = [['quality', 'style'], ['subject', 'hair', 'face', 'clothing'], ['pose', 'action', 'play'],
-    ['composition', 'background', 'lighting', 'colors', 'atmosphere']];
-  CATS.forEach((c, i) => { ORDER[c.id] = i; });
+  const BLOCKS = [['quality', 'style'], ['subject', 'character', 'series', 'body', 'hair', 'face', 'clothing'], ['pose', 'action', 'play'],
+    ['composition', 'background', 'lighting', 'colors', 'atmosphere', 'other']];
+  function setOrder(cats) {
+    Object.keys(ORDER).forEach(k => delete ORDER[k]);
+    cats.forEach((c, i) => { ORDER[c.id] = i; });
+  }
+  setOrder(DATA.categories);
   BLOCKS.forEach((ids, b) => ids.forEach(id => { BLOCK[id] = b; }));
+  const CAT = {};
+  DATA.categories.forEach(c => { CAT[c.id] = c; });
 
-  // 英語タグ → { ja, cat }（大文字小文字を区別しない索引も持つ）
+  const norm = s => String(s).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // 手選び・マイタグの索引（英語タグ → 情報）
   const INDEX = new Map();
   const LOWER = new Map();
-  function indexTag(en, ja, cat, mine) {
-    INDEX.set(en, { ja, cat, mine: !!mine });
-    LOWER.set(en.toLowerCase(), en);
+  function indexTag(en, ja, cat, mine, adult) {
+    const prev = INDEX.get(en) || {};
+    INDEX.set(en, { ja: ja || prev.ja || en, cat: cat || prev.cat, mine: !!mine, adult: !!(adult || prev.adult || (CAT[cat] && CAT[cat].adult)) });
+    LOWER.set(norm(en), en);
   }
-  CATS.forEach(c => c.groups.forEach(g => g.tags.forEach(([en, ja]) => indexTag(en, ja, c.id))));
+  DATA.categories.forEach(c => c.groups.forEach(g => g.tags.forEach(([en, ja, x]) => indexTag(en, ja, c.id, false, x))));
+
+  // ── 辞書 ──
+  const DICT = new Map();          // 正規化したタグ → エントリ
+  const BYCAT = {};                // カテゴリID → エントリの配列（件数の多い順）
+  let dictState = 'none';          // none | loading | ready | error
+  let dictPromise = null;
+
+  function loadDict(url) {
+    if (dictPromise) return dictPromise;
+    dictState = 'loading';
+    dictPromise = fetch(url || 'data/dict.json')
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(rows => {
+        rows.forEach(([t, count, cat, ja, alias, adult]) => {
+          const e = { t, count, cat, ja: ja || '', alias: alias || [], adult: !!adult, key: norm(t) };
+          e.hay = [e.key].concat(e.ja ? [e.ja] : [], e.alias).join('\u0001').toLowerCase();
+          DICT.set(e.key, e);
+          (BYCAT[cat] = BYCAT[cat] || []).push(e);
+        });
+        dictState = 'ready';
+      })
+      .catch(err => { dictState = 'error'; throw err; });
+    return dictPromise;
+  }
 
   function lookup(t) {
-    if (INDEX.has(t)) return INDEX.get(t);
-    const k = LOWER.get(String(t).toLowerCase());
-    return k ? INDEX.get(k) : null;
+    const k = norm(t);
+    const en = INDEX.has(t) ? t : LOWER.get(k);
+    const d = DICT.get(k);
+    if (en) {
+      const i = INDEX.get(en);
+      return { ja: i.ja !== en ? i.ja : (d && d.ja) || i.ja, cat: i.cat, mine: i.mine, adult: i.adult || !!(d && d.adult), count: d ? d.count : 0, curated: true };
+    }
+    if (d) return { ja: d.ja || d.t, cat: d.cat, adult: d.adult, count: d.count, curated: false };
+    return null;
   }
   function canonical(t) {
-    return INDEX.has(t) ? t : (LOWER.get(String(t).toLowerCase()) || t);
+    const k = norm(t);
+    if (INDEX.has(t)) return t;
+    if (LOWER.has(k)) return LOWER.get(k);
+    if (DICT.has(k)) return DICT.get(k).t;
+    return t;
+  }
+  function jaLabel(t) { const i = lookup(t); return i && i.ja && i.ja !== t ? i.ja : ''; }
+
+  // カテゴリの辞書タグ（手選びに無いもの）を件数順に
+  function dictForCat(cat, adultOk) {
+    return (BYCAT[cat] || []).filter(e => !LOWER.has(e.key) && (adultOk || !e.adult));
+  }
+
+  // 検索。手選び・マイタグ・辞書をまとめて並べる
+  function search(q, adultOk, limit) {
+    q = norm(q);
+    if (!q) return [];
+    const res = new Map();
+    const score = (key, ja, hay) => {
+      if (key === q || ja === q) return 0;
+      if (('\u0001' + hay + '\u0001').includes('\u0001' + q + '\u0001')) return 0.5;
+      if (key.startsWith(q) || (ja && ja.startsWith(q))) return 1;
+      if ((' ' + key).includes(' ' + q)) return 2;
+      if (hay.includes(q)) return 3;
+      return -1;
+    };
+    INDEX.forEach((info, en) => {
+      if (!adultOk && info.adult) return;
+      const key = norm(en), ja = (info.ja || '').toLowerCase();
+      const s = score(key, ja, key + '\u0001' + ja);
+      if (s < 0) return;
+      const d = DICT.get(key);
+      res.set(key, { t: en, ja: info.ja !== en ? info.ja : (d && d.ja) || '', cat: info.cat, count: d ? d.count : 0, adult: info.adult, s: s - 0.5, mine: info.mine });
+    });
+    DICT.forEach(e => {
+      if (res.has(e.key) || (!adultOk && e.adult)) return;
+      const s = score(e.key, e.ja.toLowerCase(), e.hay);
+      if (s < 0) return;
+      res.set(e.key, { t: e.t, ja: e.ja, cat: e.cat, count: e.count, adult: e.adult, s });
+    });
+    return Array.from(res.values()).sort((a, b) => (a.s - b.s) || (b.count - a.count)).slice(0, limit || 150);
   }
 
   const isLora = item => item.t.startsWith('<lora:');
@@ -31,7 +110,7 @@
   const round = w => Math.round(w * 100) / 100;
   const fmtW = w => {
     const r = round(w);
-    return r.toFixed(r * 10 % 1 === 0 ? 1 : 2);
+    return r.toFixed(Math.round(r * 100) % 10 ? 2 : 1);
   };
 
   // 並べ替え。辞書にないタグは直前のタグと同じ位置に留まる（安定ソート）。
@@ -87,7 +166,7 @@
     const clean = s.replace(/<lora:[^>]*>/g, '').replace(/\bBREAK\b/g, '');
     let n = 0;
     (clean.match(/[A-Za-z]+|\d+|[^\sA-Za-z\d]/g) || []).forEach(w => {
-      if (/[()\\:]/.test(w)) return;            // 強調記法はトークンに数えない
+      if (/[()\\:]/.test(w)) return;
       n += /[A-Za-z]/.test(w) ? Math.max(1, Math.ceil(w.length / 7)) : 1;
     });
     return n;
@@ -112,8 +191,7 @@
 
   function parseOne(tok, mul, out) {
     tok = tok.trim();
-    if (!tok) return;
-    if (/^BREAK$/.test(tok)) return;
+    if (!tok || /^BREAK$/.test(tok)) return;
     let m = tok.match(/^<lora:([^:>]+)(?::([\d.]+))?(?::[^>]*)?>$/i);
     if (m) { out.push({ t: `<lora:${m[1]}>`, w: m[2] ? parseFloat(m[2]) : 1 }); return; }
     if (/^BREAK\s/.test(tok) || /\sBREAK$/.test(tok)) { tok.split(/\s*BREAK\s*/).forEach(x => parseOne(x, mul, out)); return; }
@@ -134,5 +212,19 @@
     return out.filter(it => (seen.has(it.t) ? false : seen.add(it.t)));
   }
 
-  window.Prompt = { ORDER, INDEX, indexTag, lookup, canonical, isLora, loraName, fmtW, round, ordered, build, estimateTokens, parse };
+  // 自分で追加したカテゴリを、出力順の「その他」の手前に差し込む
+  function setCustomCats(custom) {
+    const base = DATA.categories.filter(c => !c.custom);
+    const i = base.findIndex(c => c.id === 'other');
+    const list = base.slice(0, i).concat(custom.map(c => ({ id: c.id, name: c.name, groups: [], custom: true })), base.slice(i));
+    setOrder(list);
+    list.forEach(c => { CAT[c.id] = c; });
+    return list;
+  }
+
+  window.Prompt = {
+    ORDER, CAT, INDEX, indexTag, lookup, canonical, jaLabel, norm, isLora, loraName, fmtW, round, ordered, build, estimateTokens, parse,
+    loadDict, dictForCat, search, setCustomCats,
+    get dictState() { return dictState; }, get dictSize() { return DICT.size; },
+  };
 })();

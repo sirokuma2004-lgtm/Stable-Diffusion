@@ -1,0 +1,305 @@
+"""タグ辞書 web/data/dict.json を作る
+
+元データ
+- Danbooru のタグ一覧と使用件数（a1111-sd-webui-tagcomplete の danbooru.csv）
+- Danbooru の Wiki（日本語の別名と、タグの分類表 tag group）
+
+使い方:  python tools/build_dict.py   （取得したデータは tools/.cache に保存し、2回目からは再利用する）
+
+出力の各行: [タグ, 件数, カテゴリID, 日本語名, [日本語の別名...], 成人向けなら1]
+未成年を性的に扱う用途につながるタグは辞書に入れない（EXCLUDE）。
+"""
+from __future__ import annotations
+
+import csv
+import json
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CACHE = Path(__file__).resolve().parent / ".cache"
+OUT = ROOT / "web" / "data" / "dict.json"
+CSV_URL = "https://raw.githubusercontent.com/DominikDoom/a1111-sd-webui-tagcomplete/main/tags/danbooru.csv"
+API = "https://danbooru.donmai.us"
+UA = "Mozilla/5.0 (compatible; tag-dictionary-builder)"
+
+MIN_GENERAL = 100     # 一般タグはこの件数以上
+MIN_CHARACTER = 1000  # キャラクター
+MIN_SERIES = 2000     # 作品名
+
+# 未成年に関わるタグ。部分一致で除外する
+EXCLUDE = re.compile(r"(^|[_-])(loli|lolicon|shota|shotacon|child|children|toddler|infant|baby|kindergarten|kindergartener|"
+                     r"elementary|grade_school|underage|cub|randoseru|aged_down|age_difference|oppai_loli|young)([_-]|$)")
+
+# Danbooru の tag group → このアプリのカテゴリ。上にあるものほど優先する
+GROUPS = [
+    ("Sexual positions", "play", 1), ("Sex acts", "play", 1), ("Simulated sex acts", "play", 1),
+    ("Sex objects", "play", 1), ("BDSM and torture", "play", 1), ("Sexual attire", "clothing", 0),
+    ("Pussy", "body", 1), ("Nudity", "body", 1),
+    ("Hair styles", "hair", 0), ("Hair color", "hair", 0), ("Hair", "hair", 0),
+    ("Eyes tags", "face", 0), ("Face tags", "face", 0), ("Makeup", "face", 0),
+    ("Breasts tags", "body", 0), ("Ass", "body", 0), ("Body parts", "body", 0), ("Skin color", "body", 0),
+    ("Ears tags", "body", 0), ("Wings", "body", 0), ("Shoulders", "body", 0), ("Feet", "body", 0), ("Hands", "pose", 0),
+    ("Headwear", "clothing", 0), ("Legwear", "clothing", 0), ("Handwear", "clothing", 0), ("Neck and neckwear", "clothing", 0),
+    ("Sleeves", "clothing", 0), ("Eyewear", "clothing", 0), ("Cultural clothing", "clothing", 0), ("Fashion style", "clothing", 0),
+    ("Accessories", "clothing", 0), ("Attire", "clothing", 0), ("Prints", "clothing", 0), ("Patterns", "clothing", 0),
+    ("Posture", "pose", 0), ("Gestures", "pose", 0),
+    ("Holding tags", "action", 0), ("Verbs and Gerunds", "action", 0), ("Dances", "action", 0), ("Sports", "action", 0),
+    ("Image composition", "composition", 0), ("Focus tags", "composition", 0),
+    ("Lighting", "lighting", 0), ("Colors", "colors", 0),
+    ("Backgrounds", "background", 0), ("Locations", "background", 0), ("Water", "background", 0),
+    ("Flowers", "background", 0), ("Fire", "background", 0),
+    ("Visual aesthetic", "style", 0), ("Artistic license", "style", 0),
+    ("Character count", "subject", 0), ("People", "subject", 0), ("Jobs", "subject", 0), ("Legendary creatures", "subject", 0),
+]
+
+# 分類表にないタグを語尾で振り分ける
+SUFFIX = [
+    (r"_hair$|_bangs$|_braid$|ponytail|twintails|_bun$|ahoge|sidelocks", "hair"),
+    (r"_eyes$|_pupils$|eyelashes|_mouth$|_smile$|blush|tears|_teeth$|tongue|_eyebrows$|_face$", "face"),
+    (r"_breasts$|_ass$|_thighs$|navel|_skin$|abs$|_ears$|_tail$|_horns?$|muscular|_body$", "body"),
+    (r"_shirt$|_skirt$|_dress$|_jacket$|_coat$|_uniform$|_bikini$|_swimsuit$|_hat$|_gloves$|_boots$|_shoes$|_socks$|"
+     r"thighhighs|pantyhose|_ribbon$|_bow$|_necktie$|_kimono$|_apron$|_shorts$|_pants$|_hoodie$|_sweater$|_cape$|"
+     r"_armor$|_earrings$|_necklace$|_choker$|hairband|hairclip|_hairpin$|_headband$|_sleeves$|_collar$|_vest$|_leotard$|"
+     r"_panties$|_bra$|_lingerie$|_scarf$|_belt$|_glasses$|_mask$", "clothing"),
+    (r"^holding_|ing$|ing_", "action"),
+    (r"^from_|_view$|_shot$|_focus$|_angle$|_body$|close-up|cropped", "composition"),
+    (r"_background$|_sky$|indoors|outdoors|_room$|_city$|_street$|_forest$|_beach$|_ocean$|_window$|_school$", "background"),
+    (r"_lighting$|light$|_light_|sunlight|shadow|backlighting|lens_flare|bokeh|glowing", "lighting"),
+    (r"_theme$|monochrome|greyscale|_colors?$|sepia|gradient", "colors"),
+    (r"^(sky|cloud|clouds|tree|trees|grass|water|building|night|day|sun|moon|snow|rain|scenery|flower|petals|leaf|leaves|"
+     r"mountain|river|lake|road|bridge|ruins|church|shrine|torii|bed|couch|chair|table|desk)$|_sky$|_clouds?$", "background"),
+    (r"braid|_bangs|hair_", "hair"),
+]
+
+ADULT = re.compile(r"(^|_)(sex|penis|penises|vaginal|anal|cum|cumdrip|nipples?|areolae?|pussy|clitoris|nude|naked|"
+                   r"fellatio|cunnilingus|paizuri|handjob|footjob|masturbation|orgasm|ejaculation|erection|testicles|"
+                   r"censored|uncensored|mosaic_censoring|bar_censor|pubic_hair|rape|bondage|vibrator|dildo|condom|"
+                   r"ahegao|after_sex|groping|nipple|spread_legs|spread_pussy|cameltoe|panties_aside|no_panties|"
+                   r"topless|bottomless|completely_nude|breasts_out|implied_sex|futanari|tentacle_sex|bukkake|"
+                   r"cowgirl_position|missionary|doggystyle|reverse_cowgirl_position|69|lactation|exhibitionism)(_|$)")
+
+KANA = re.compile(r"[぀-ヿ]")
+CJK = re.compile(r"[぀-ヿ㐀-鿿]")
+HANGUL = re.compile(r"[가-힯]")
+SIMPLIFIED = set("们发这长头脸边红绿蓝紫银黄饰带衣裤袜鞋帽镜项链戴拿举坐躺跪抱亲吻视图背景光")
+
+
+def get(url: str, retries: int = 4):
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=40) as r:
+                return r.read()
+        except Exception as e:  # noqa: BLE001
+            if i == retries - 1:
+                raise
+            print(f"  再試行 ({e})", file=sys.stderr)
+            time.sleep(3 * (i + 1))
+
+
+def cached_json(name: str, fn):
+    p = CACHE / name
+    if p.exists():
+        return json.loads(p.read_text("utf-8"))
+    v = fn()
+    p.write_text(json.dumps(v, ensure_ascii=False), "utf-8")
+    return v
+
+
+def load_csv() -> list[tuple[str, int, int]]:
+    p = CACHE / "danbooru.csv"
+    if not p.exists():
+        print("タグ一覧を取得しています…")
+        p.write_bytes(get(CSV_URL))
+    rows = []
+    for r in csv.reader(p.open(encoding="utf-8")):
+        if len(r) >= 3 and r[2].isdigit():
+            rows.append((r[0], int(r[1]), int(r[2])))
+    return rows
+
+
+def group_members(group: str) -> list[str]:
+    def fetch():
+        title = "tag_group:" + group.lower().replace(" ", "_")
+        body = json.loads(get(f"{API}/wiki_pages/{urllib.parse.quote(title)}.json"))["body"]
+        time.sleep(0.6)
+        tags = []
+        for m in re.findall(r"\[\[([^\]]+)\]\]", body):
+            t = m.split("|")[0].strip().lower().replace(" ", "_")
+            if t and not t.startswith(("tag_group:", "list_of", "howto:", "help:")):
+                tags.append(t)
+        return tags
+    name = "group_" + re.sub(r"\W+", "_", group.lower()) + ".json"
+    try:
+        return cached_json(name, fetch)
+    except Exception as e:  # noqa: BLE001
+        print(f"  分類表 {group} を取得できませんでした: {e}", file=sys.stderr)
+        return []
+
+
+def other_names(titles: list[str]) -> dict[str, list[str]]:
+    p = CACHE / "other_names.json"
+    have: dict[str, list[str]] = json.loads(p.read_text("utf-8")) if p.exists() else {}
+    todo = [t for t in titles if t not in have]
+    print(f"日本語名: 取得済み {len(titles) - len(todo)} 件、新規 {len(todo)} 件")
+    for i in range(0, len(todo), 100):
+        batch = todo[i:i + 100]
+        q = urllib.parse.urlencode({"only": "title,other_names", "limit": 100, "search[title_comma]": ",".join(batch)})
+        try:
+            for w in json.loads(get(f"{API}/wiki_pages.json?{q}")):
+                have[w["title"]] = w.get("other_names") or []
+        except Exception as e:  # noqa: BLE001
+            print(f"  取得失敗（あとで再実行すれば続きから取得します）: {e}", file=sys.stderr)
+            break
+        for t in batch:
+            have.setdefault(t, [])
+        if (i // 100) % 20 == 0:
+            p.write_text(json.dumps(have, ensure_ascii=False), "utf-8")
+            print(f"  {min(i + 100, len(todo))}/{len(todo)}")
+        time.sleep(0.5)
+    p.write_text(json.dumps(have, ensure_ascii=False), "utf-8")
+    return have
+
+
+def sjis(n: str) -> bool:
+    try:
+        n.encode("shift_jis")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+TRAD = set("们发这长头脸边红绿蓝紫银黄饰带衣裤袜鞋帽镜项链戴拿举坐躺跪抱亲吻视图背景光丝裙领围护袖腿环颈尾巴兽闭张嘴肚脐珠宝衬衫齐刘海双马辫棕粉灰黑毛呆胖次牙齿翅膀靴子挑染露齿侧髮顏體裝襪麗與為這們個裡說會來們後時國學開發點樣過鏡帶頭臉邊紅綠藍銀黃飾褲鞋戲貓劍們觀眾視圖")
+NOISE = re.compile(r"イラスト|の日|化$|ロング|ショート|好き|祭り|まとめ|部$|派$|族$|集$")
+
+
+MINOR_JA = re.compile(r"ロリ|ショタ|幼女|幼児|幼稚|子供|子ども|こども|児童|小学|中学|園児|JS|JC|ペド")
+
+# よく使うのに、別名から良い日本語名が選べないタグ（手で指定）
+OVERRIDE = {
+    "re:zero kara hajimeru isekai seikatsu": "Re:ゼロから始める異世界生活",
+    "breasts": "胸", "long sleeves": "長袖", "hair ornament": "髪飾り", "holding": "持つ", "gloves": "手袋", "bow": "リボン結び",
+    "male focus": "男性中心", "short sleeves": "半袖", ":d": "口を開けて笑う", "sweat": "汗", "greyscale": "グレースケール",
+    "open clothes": "はだけた服", "parted lips": "少し開いた唇", "censored": "修正あり", "collared shirt": "襟付きシャツ",
+    "sky": "空", "alternate costume": "別衣装", "tongue": "舌", "pussy": "女性器", "solo focus": "1人に注目", "hand up": "片手を上げる",
+    "puffy sleeves": "パフスリーブ", "elbow gloves": "長手袋", "2boys": "男の子2人", "3girls": "女の子3人", "white gloves": "白手袋",
+    "hair flower": "髪に花", "sex": "セックス", "twitter username": "ツイッターのユーザー名", "looking at another": "見つめ合う",
+    "grey background": "灰色背景", "fingerless gloves": "指ぬき手袋", "wide sleeves": "広い袖", "off shoulder": "オフショルダー",
+    "open jacket": "前開きジャケット", "tears": "涙", "scarf": "マフラー", "arm up": "片腕を上げる", "character name": "キャラ名",
+    "high heels": "ハイヒール", "grey eyes": "灰色の瞳", "hands up": "両手を上げる", "twin braids": "二本の三つ編み",
+    "fingernails": "爪", "dark-skinned female": "褐色の女性", "puffy short sleeves": "半袖パフスリーブ", "mole under eye": "泣きぼくろ",
+    "fur trim": "ファー飾り", "clothing cutout": "服の切り抜き", "upper teeth only": "上の歯だけ見える", "wrist cuffs": "手首のカフス",
+    "bar censor": "黒線修正", "bare arms": "素腕", "border": "枠", "cum": "精液", "sword": "剣", "pubic hair": "陰毛",
+    "school uniform": "制服", "1girl": "女の子1人", "1boy": "男の子1人", "huge breasts": "とても大きい胸", "nipples": "乳首",
+    "dark skin": "褐色肌", "swimsuit": "水着", "grey hair": "銀髪・グレー", "black hair": "黒髪", "long hair": "ロングヘア",
+    "smile": "笑顔", "twintails": "ツインテール", "open mouth": "口を開ける", "from behind": "後ろ姿", "grin": "ニヤリ",
+    "flat chest": "平らな胸", "large breasts": "大きい胸", "medium breasts": "普通の胸", "small breasts": "小さい胸",
+    "spread legs": "脚を開く", "1other": "人物1人", "hetero": "男女", "multiple girls": "女の子複数", "multiple boys": "男の子複数",
+    "artist name": "作者名", "signature": "署名", "white background": "白背景", "simple background": "シンプル背景",
+    "cowboy shot": "太ももから上", "hat": "帽子", "hair bow": "髪のリボン", "hair ribbon": "髪のリボン", "ahoge": "アホ毛",
+    "purple eyes": "紫の瞳", "purple hair": "紫髪", "2girls": "女の子2人", "sleeves past wrists": "萌え袖", "arms up": "両手を上げる",
+    "looking to the side": "よそ見", "feet out of frame": "足先が切れる", "gradient background": "グラデーション背景",
+    "nude": "裸", "completely nude": "全裸", "vaginal": "膣内", "penis": "ペニス", "grey eyes": "灰色の瞳", "wings": "翼",
+    "censored": "修正あり", "uncensored": "無修正", "mosaic censoring": "モザイク", "pokemon (creature)": "ポケモン",
+}
+COLORS = {"black": "黒", "white": "白", "red": "赤", "blue": "青", "green": "緑", "yellow": "黄", "pink": "ピンク", "purple": "紫",
+          "brown": "茶", "grey": "グレー", "orange": "オレンジ", "aqua": "水色", "silver": "銀", "gold": "金", "light blue": "水色",
+          "dark blue": "紺", "multicolored": "多色", "striped": "ストライプ", "plaid": "チェック", "frilled": "フリル付き"}
+
+
+def japanese(names: list[str]) -> tuple[str, list[str]]:
+    """別名から、表示名と検索用の日本語を選ぶ"""
+    ja = []
+    for n in names:
+        n = n.replace("_", " ").strip()
+        if MINOR_JA.search(n):
+            continue
+        if not n or HANGUL.search(n) or not CJK.search(n) or re.search(r"[A-Za-z]{3,}", n):
+            continue
+        if any(c in SIMPLIFIED for c in n) or any(c in TRAD for c in n) or not sjis(n):
+            continue  # 中国語とみられる
+        if n not in ja:
+            ja.append(n)
+
+    def score(n: str) -> float:
+        s = len(n)
+        if NOISE.search(n):
+            s += 6
+        if re.fullmatch(r"[\u3040-\u309f]+", n):
+            s += 3  # ひらがなだけの表記は避ける
+        if not KANA.search(n):
+            s += 2.5  # 漢字だけの表記は中国語の可能性が残るので、カナを含む表記を優先する
+        return s
+    cand = [n for n in ja if 2 <= len(n) <= 12] or ja
+    label = min(cand, key=lambda n: (score(n), ja.index(n))) if cand else ""
+    rest = [n for n in ja if n != label and len(n) <= 16][:4]
+    return label, rest
+
+
+def main():
+    CACHE.mkdir(exist_ok=True)
+    rows = load_csv()
+    pick = []
+    for name, cat, count in rows:
+        if EXCLUDE.search(name):
+            continue
+        if (cat == 0 and count >= MIN_GENERAL) or (cat == 4 and count >= MIN_CHARACTER) or (cat == 3 and count >= MIN_SERIES):
+            pick.append((name, cat, count))
+    print(f"対象: {len(pick)} 件")
+
+    gcat: dict[str, str] = {}
+    gadult: set[str] = set()
+    for group, cid, adult in GROUPS:
+        for t in group_members(group):
+            gcat.setdefault(t, cid)
+            if adult:
+                gadult.add(t)
+
+    names = other_names([p[0] for p in pick])
+
+    out = []
+    for name, cat, count in pick:
+        if cat == 4:
+            cid = "character"
+        elif cat == 3:
+            cid = "series"
+        else:
+            cid = gcat.get(name, "")
+            if not cid:
+                for pat, c in SUFFIX:
+                    if re.search(pat, name):
+                        cid = c
+                        break
+        adult = 1 if (name in gadult or ADULT.search(name)) else 0
+        if adult and cid in ("", "action", "pose"):
+            cid = "play" if cid in ("", "action") else cid
+        label, alias = japanese(names.get(name, []))
+        out.append([name.replace("_", " ") if len(name) > 3 else name, count, cid or "other", label, alias, adult])
+
+    labels = {r[0]: r[3] for r in out}
+    for r in out:
+        if r[0] in OVERRIDE:
+            if r[3] and r[3] != OVERRIDE[r[0]] and r[3] not in r[4]:
+                r[4] = [r[3]] + r[4][:3]
+            r[3] = OVERRIDE[r[0]]
+        elif not r[3]:
+            for en, jp in sorted(COLORS.items(), key=lambda x: -len(x[0])):
+                rest = r[0][len(en) + 1:] if r[0].startswith(en + " ") else ""
+                base = OVERRIDE.get(rest) or labels.get(rest)
+                if rest and base:
+                    r[3] = f"{jp}の{base}" if jp.endswith(("付き", "色")) is False and len(jp) > 2 else f"{jp}{base}"
+                    break
+
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in out) + "\n]\n", "utf-8")
+    labeled = sum(1 for r in out if r[3])
+    print(f"書き出しました: {OUT}  {len(out)} 件（日本語名あり {labeled} 件, 成人向け {sum(r[5] for r in out)} 件）")
+
+
+if __name__ == "__main__":
+    main()

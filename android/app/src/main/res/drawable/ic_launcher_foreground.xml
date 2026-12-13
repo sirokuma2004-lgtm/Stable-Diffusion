@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 4色のタグを並べたアイコン（ポジ・アクセント・ネガ・LoRA の色） -->
+<!-- 筆とテキストカーソル（アイコン C） -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#57C2AD" android:pathData="M34,34h18v18h-18z" />
-    <path android:fillColor="#E3A843" android:pathData="M56,34h18v18h-18z" />
-    <path android:fillColor="#EA7D78" android:pathData="M34,56h18v18h-18z" />
-    <path android:fillColor="#A597FF" android:pathData="M56,56h18v18h-18z" />
+    <group android:scaleX="0.78" android:scaleY="0.78" android:pivotX="56" android:pivotY="54">
+        <group android:rotation="40" android:pivotX="44" android:pivotY="58">
+            <path android:fillColor="#A597FF" android:pathData="M39,63a5,5 0,0 1,10 0v20a5,5 0,0 1,-10 0z" />
+            <path android:fillColor="#C9CEDA" android:pathData="M40,50h8a2,2 0,0 1,2 2v5a2,2 0,0 1,-2 2h-8a2,2 0,0 1,-2 -2v-5a2,2 0,0 1,2 -2z" />
+            <path android:fillColor="#E3A843" android:pathData="M38,50Q44,22 50,50Z" />
+        </group>
+        <path android:strokeColor="#57C2AD" android:strokeWidth="6" android:strokeLineCap="round"
+            android:pathData="M74,30v48M66,30h16M66,78h16" />
+    </group>
 </vector>
