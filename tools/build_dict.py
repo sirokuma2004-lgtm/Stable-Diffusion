@@ -174,15 +174,57 @@ def sjis(n: str) -> bool:
         return False
 
 
+# 第2水準だが日本語の名前でよく使う漢字
+JA_KANJI2 = set("丼亞侘儺凛剪匍匐咫喀塹奘娥尓屏峙巫彗撥攣曼枷棍棗棘檻櫻毬浣澪珀琥痙磔礫祓窩竈箋箏箒篆籠絆絣綺罠翡肛臑艤芒苺荼莢萃薇薔蟇袿襞貘賽輦釵銛鋏錣霍霖髷魄鯰麒")
+
+
+def jis_level1(n: str) -> bool:
+    """漢字がすべて JIS 第1水準（日本語で普段使う漢字）か"""
+    for c in n:
+        if "\u4e00" <= c <= "\u9fff" and c not in JA_KANJI2:
+            b = c.encode("shift_jis")
+            if not (0x889F <= int.from_bytes(b, "big") <= 0x9872):
+                return False
+    return True
+
+
 TRAD = set("们发这长头脸边红绿蓝紫银黄饰带衣裤袜鞋帽镜项链戴拿举坐躺跪抱亲吻视图背景光丝裙领围护袖腿环颈尾巴兽闭张嘴肚脐珠宝衬衫齐刘海双马辫棕粉灰黑毛呆胖次牙齿翅膀靴子挑染露齿侧髮顏體裝襪麗與為這們個裡說會來們後時國學開發點樣過鏡帶頭臉邊紅綠藍銀黃飾褲鞋戲貓劍們觀眾視圖")
+# 日本語の漢字でも書ける、中国語らしい言い回し
+ZH_WORDS = re.compile(r"口交|月亮|面包|手持|郁金香|雪花|方格|柴郡|暗示|量杯|威浮球|口塞|的手|自己|之后|狀|状的")
 NOISE = re.compile(r"イラスト|の日|化$|ロング|ショート|好き|祭り|まとめ|部$|派$|族$|集$")
 
 
 MINOR_JA = re.compile(r"ロリ|ショタ|幼女|幼児|幼稚|子供|子ども|こども|児童|小学|中学|園児|JS|JC|ペド")
 
+# 利用者の希望で辞書に入れないタグ（派生タグも含む）
+USER_EXCLUDE = {
+    "anilingus", "standing_anilingus", "rusty_trombone", "oral_sandwich",
+    "pegging",
+    "double_penetration", "standing_double_penetration", "triple_penetration",
+}
+
 # よく使うのに、別名から良い日本語名が選べないタグ（手で指定）
 OVERRIDE = {
     "re:zero kara hajimeru isekai seikatsu": "Re:ゼロから始める異世界生活",
+    # タグ候補.pdf の言葉に合わせた名前
+    "china dress": "チャイナドレス", "pirate": "海賊", "tailcoat": "燕尾服", "toga": "トーガ", "topless": "トップレス",
+    "viking": "バイキング", "letterman jacket": "スタジャン", "pencil skirt": "ペンシルスカート", "ankle boots": "ショートブーツ",
+    "science fiction": "SF", "tube top": "チューブトップ", "capelet": "ショートケープ", "cape": "ケープ", "sequins": "スパンコール",
+    "tennis uniform": "テニスウェア", "split": "スプリット（開脚）", "dominatrix": "女王様", "ninja": "忍者", "samurai": "侍",
+    "witch": "魔女", "police uniform": "警察の制服", "steampunk": "スチームパンク", "turtleneck": "タートルネック",
+    "wet shirt": "濡れシャツ", "tight shirt": "スリムフィットシャツ", "tight pants": "スリムパンツ", "tight dress": "スリムフィットドレス",
+    "pov": "主観視点", "from side": "横から", "from above": "上から", "from below": "下から", "demon girl": "悪魔っ娘・サキュバス",
+    "pantyhose": "パンスト・ストッキング", "strapless shirt": "ストラップレスのトップ", "track pants": "トラックパンツ",
+    "gym shorts": "スポーツショーツ", "torn shorts": "穴あきショートパンツ", "overcoat": "オーバーコート", "slingshot swimsuit": "スリングショット水着",
+    "animal costume": "着ぐるみ（動物）", "spiked bracelet": "スパイク付きブレスレット", "licking penis": "ペニスを舐める",
+    "reverse cowgirl position": "背面騎乗位", "doggystyle": "後背位", "suspended congress": "持ち上げセックス（櫓立ち）",
+    "top-down bottom-up": "腰突き出し", "spooning": "側位（スプーン）", "piledriver (sex)": "まんぐり返し（パイルドライバー）",
+    "facesitting": "顔面騎乗", "sitting on face": "顔面騎乗", "group sex": "集団セックス", "spitroast": "串刺し（スピットロースト）",
+    "female masturbation": "女性の自慰", "panty pull": "パンツを下ろす", "panty peek": "パンツ見せ", "legs up": "脚を上げる",
+    "stocks": "さらし台", "nursing handjob": "授乳手コキ", "double handjob": "両手手コキ", "deepthroat": "ディープスロート",
+    "fellatio": "フェラチオ", "sheriff (western)": "保安官", "cowboy western": "西部劇（ワイルドウェスト）", "wrestler": "レスラー",
+    "superhero costume": "スーパーヒーロー", "mecha musume": "メカ娘", "power armor": "パワードスーツ（ロボットの鎧）",
+    "skirt suit": "スカートスーツ", "sweater dress": "ニットワンピース", "yoga pants": "ヨガパンツ", "overalls": "オーバーオール",
     "breasts": "胸", "long sleeves": "長袖", "hair ornament": "髪飾り", "holding": "持つ", "gloves": "手袋", "bow": "リボン結び",
     "male focus": "男性中心", "short sleeves": "半袖", ":d": "口を開けて笑う", "sweat": "汗", "greyscale": "グレースケール",
     "open clothes": "はだけた服", "parted lips": "少し開いた唇", "censored": "修正あり", "collared shirt": "襟付きシャツ",
@@ -190,7 +232,7 @@ OVERRIDE = {
     "puffy sleeves": "パフスリーブ", "elbow gloves": "長手袋", "2boys": "男の子2人", "3girls": "女の子3人", "white gloves": "白手袋",
     "hair flower": "髪に花", "sex": "セックス", "twitter username": "ツイッターのユーザー名", "looking at another": "見つめ合う",
     "grey background": "灰色背景", "fingerless gloves": "指ぬき手袋", "wide sleeves": "広い袖", "off shoulder": "オフショルダー",
-    "open jacket": "前開きジャケット", "tears": "涙", "scarf": "マフラー", "arm up": "片腕を上げる", "character name": "キャラ名",
+    "open jacket": "前開きジャケット", "tears": "涙", "scarf": "マフラー・スカーフ", "arm up": "片腕を上げる", "character name": "キャラ名",
     "high heels": "ハイヒール", "grey eyes": "灰色の瞳", "hands up": "両手を上げる", "twin braids": "二本の三つ編み",
     "fingernails": "爪", "dark-skinned female": "褐色の女性", "puffy short sleeves": "半袖パフスリーブ", "mole under eye": "泣きぼくろ",
     "fur trim": "ファー飾り", "clothing cutout": "服の切り抜き", "upper teeth only": "上の歯だけ見える", "wrist cuffs": "手首のカフス",
@@ -223,6 +265,8 @@ def japanese(names: list[str]) -> tuple[str, list[str]]:
             continue
         if any(c in SIMPLIFIED for c in n) or any(c in TRAD for c in n) or not sjis(n):
             continue  # 中国語とみられる
+        if not KANA.search(n) and (not jis_level1(n) or ZH_WORDS.search(n)):
+            continue  # 漢字だけで、日本語ではあまり使わない字を含む（中国語の可能性が高い）
         if n not in ja:
             ja.append(n)
 
@@ -246,7 +290,7 @@ def main():
     rows = load_csv()
     pick = []
     for name, cat, count in rows:
-        if EXCLUDE.search(name):
+        if EXCLUDE.search(name) or name in USER_EXCLUDE:
             continue
         if (cat == 0 and count >= MIN_GENERAL) or (cat == 4 and count >= MIN_CHARACTER) or (cat == 3 and count >= MIN_SERIES):
             pick.append((name, cat, count))
