@@ -12533,3 +12533,179 @@ zebra ears
 zebra girl
 zebra print
 zebra tail
+
+# 振り分け（作品）
+#unicus (idolmaster)
+22/7
+a.i. voice
+aikatsu! (series)
+air (visual novel)
+alice gear aegis
+amagami
+angel beats!
+ano hi mita hana no namae wo bokutachi wa mada shiranai.
+aria (manga)
+assault lily
+azumanga daioh
+bakemonogatari
+bang dream!
+bang dream! it's mygo!!!!!
+battle tendency
+black rock shooter
+boku wa tomodachi ga sukunai
+cardcaptor sakura
+cevio
+chuunibyou demo koi ga shitai!
+clannad
+cookie (touhou)
+darkstalkers
+dc comics
+devil may cry (series)
+doki doki literature club
+dungeon and fighter
+durarara!!
+eiyuu densetsu
+elsword
+ensemble stars!
+eromanga sensei
+fate/kaleid liner prisma illya
+gakuen idolmaster
+galaga
+girls und panzer
+girls' frontline
+gochuumon wa usagi desu ka?
+gridman universe
+gundam 00
+gundam seed
+gundam seed destiny
+hayate no gotoku!
+hibike! euphonium
+hidamari sketch
+hololive
+hololive dev is
+hololive english
+hololive fantasy
+hololive gamers
+hololive idol uniform (bright)
+hololive idol uniform (origin)
+hololive indonesia
+holostars english
+honkai (series)
+hugtto! precure
+hyouka
+idolmaster 1
+idolmaster cinderella girls starlight stage
+idolmaster million live! theater days
+idolmaster side-m
+indie virtual youtuber
+k-on!
+kaguya-sama wa kokurasetai ~tensai-tachi no renai zunousen~
+kara no kyoukai
+kemono friends
+kemono friends v project
+koha-ace
+kono subarashii sekai ni shukufuku wo!
+league of legends
+len'en
+link! like! love live!
+little busters!
+love live!
+love live! nijigasaki high school idol club
+love live! school idol festival
+love live! school idol project
+love live! sunshine!!
+love live! superstar!!
+lucky star
+luo xiaohei zhanji
+lyrical nanoha
+m.u.g.e.n
+macross
+macross frontier
+magia record: mahou shoujo madoka magica gaiden
+mahjong soul
+mahou sensei negima!
+mahou shoujo lyrical nanoha
+mahou shoujo lyrical nanoha a's
+mahou shoujo lyrical nanoha strikers
+mahou shoujo madoka magica
+mahou shoujo madoka magica (anime)
+mahou shoujo madoka magica: hangyaku no monogatari
+maria-sama ga miteru
+megami magazine
+melty blood
+muv-luv
+my little pony
+my little pony: friendship is magic
+nanashi inc.
+neptune (series)
+nichijou
+nijisanji
+nijisanji en
+nisemonogatari
+nitroplus
+omori
+onii-chan wa oshimai!
+ore no imouto ga konna ni kawaii wake ga nai
+oshi no ko
+oshiro project:re
+osomatsu-kun
+path to nowhere
+phantasy star
+pretty series
+princess connect!
+pripara
+project sekai
+reverse:1999
+rozen maiden
+rwby
+ryuuou no oshigoto!
+saenai heroine no sodatekata
+saibou shinkyoku
+saki (manga)
+sakura taisen
+samurai spirits
+sayonara zetsubou sensei
+sekaiju no meikyuu
+sen no kiseki (series)
+sennen sensou aigis
+senpai ga uzai kouhai no hanashi
+senran kagura new link
+shadowverse
+shingeki no bahamut
+shinryaku! ikamusume
+shoujo kageki revue starlight
+show by rock!!
+snk
+sonic (series)
+startend (hololive)
+steins;gate
+strike witches
+sugar lyric
+tales of (series)
+tales of vesperia
+tengen toppa gurren lagann
+the king of fighters
+tiger & bunny
+to heart (series)
+to heart 2
+tokyo afterschool summoners
+toradora!
+touhou tag dream
+touken ranbu
+touqi guaitan
+umineko no naku koro ni
+utau
+vento aureo
+voicevox
+vshojo
+vspo!
+warship girls r
+watashi ga motenai no wa dou kangaetemo omaera ga warui!
+watashi ni tenshi ga maiorita!
+world of warcraft
+yahari ore no seishun lovecome wa machigatteiru.
+yume nikki
+yuri!!! on ice
+yuru yuri
+zero no tsukaima
+zombie land saga

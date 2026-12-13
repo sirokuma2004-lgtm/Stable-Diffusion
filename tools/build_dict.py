@@ -186,6 +186,17 @@ QUALIFIER_SERIES = {
 }
 
 
+# 細かい作品を親の作品にまとめる（子の作品タグは辞書から外し、キャラは親に入れる）
+SERIES_MERGE = [(re.compile(r"^pokemon_."), "pokemon")]
+
+
+def merged_series(name: str) -> str:
+    for pat, parent in SERIES_MERGE:
+        if pat.search(name):
+            return parent
+    return ""
+
+
 def qualifier_series(name: str) -> str:
     m = re.search(r"_\(([^()]+)\)$", name)
     return QUALIFIER_SERIES.get(m.group(1), "") if m else ""
@@ -526,6 +537,13 @@ def main():
             # 頻度がほぼ同じなら、件数の多い＝シリーズ全体の作品にまとめる（ポケモンSV より ポケモン）
             top = max(f for _, f, _ in cands)
             best = max((c for c in cands if c[1] >= top - 0.05), key=lambda x: x[2])[0]
+        best = sp(merged_series(best.replace(" ", "_")) or best)
+        if best in gone_series:
+            # 消した作品でも、残した作品にもほぼ必ず付くキャラはそちらに入れる（崩壊シリーズ→崩壊3rd など）
+            alt = [(sp(n), f, pc) for n, f, pc in cs.get(r[0].replace(" ", "_"), [])
+                   if sp(n) in all_series and sp(n) not in gone_series and f >= 0.9 and not merged_series(n)]
+            if alt:
+                best = max(alt, key=lambda x: x[1])[0]
         if best in gone_series:
             r[6] = None  # 作品を消したキャラは一緒に消す
             dropped += 1
@@ -534,6 +552,7 @@ def main():
     print(f"作品を消したため外したキャラ: {dropped} 件")
 
     # 利用者が外した語は、日本語名の組み立てに使ったあとで取り除く
+    out = [r for r in out if not (r[2] == "series" and merged_series(r[0].replace(" ", "_")))]
     out = [r for r in out if r[6] is not None and r[0].replace(" ", "_") not in USER_EXCLUDE and r[0] not in USER_EXCLUDE]
     for r in out:
         if not r[6]:
