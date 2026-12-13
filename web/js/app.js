@@ -156,7 +156,7 @@
       return;
     }
     if (!q && S.cat === 'series' && S.series == null) {
-      $('#hint').innerHTML = '<span>「人 ›」の付いた作品は、押すとキャラクターが出ます</span><span>作品名のタグは中で選べます</span>';
+      $('#hint').innerHTML = '<span>「›」の付いた作品は、押すとキャラクターと衣装が出ます</span><span>作品名のタグは中で選べます</span>';
       return;
     }
     $('#hint').innerHTML = neg
@@ -196,7 +196,9 @@
     markPalette();
   }
 
-  // 作品の一覧 → 作品を押すと、その作品のキャラクター
+  const cntText = g => [g.chars.length ? g.chars.length + ' 人' : '', g.costumes.length ? '衣装 ' + g.costumes.length : ''].filter(Boolean).join('・');
+
+  // 作品の一覧 → 作品を押すと、その作品のキャラクターと衣装
   function renderSeries() {
     if (P.dictState !== 'ready') return P.dictState === 'loading' ? '<p class="empty">辞書を読み込んでいます…</p>' : '<p class="empty">辞書を読み込めませんでした。</p>';
     const gs = P.seriesGroups(S.prefs.adult);
@@ -205,10 +207,11 @@
       const g = gs.find(x => keyOf(x) === S.series);
       if (g) {
         const name = g.series ? g.series.ja || g.series.t : 'その他の作品';
-        let h = `<div class="sback"><button class="btn sm" data-sback>← 作品の一覧</button><b>${esc(name)}</b><small>${g.chars.length} 人</small></div>`;
+        let h = `<div class="sback"><button class="btn sm" data-sback>← 作品の一覧</button><b>${esc(name)}</b><small>${cntText(g)}</small></div>`;
         if (g.series) h += group('作品名', tagBtn(g.series.t, g.series.ja));
-        h += g.chars.length ? group('キャラクター', g.chars.map(e => tagBtn(e.t, e.ja)).join(''), '人気順')
-          : '<p class="empty">この作品のキャラクターは辞書にありません。</p>';
+        if (g.chars.length) h += group('キャラクター', g.chars.map(e => tagBtn(e.t, e.ja)).join(''), '人気順');
+        if (g.costumes.length) h += group('衣装', g.costumes.map(e => tagBtn(e.t, e.ja)).join(''), '人気順');
+        if (!g.chars.length && !g.costumes.length) h += '<p class="empty">この作品のキャラクターは辞書にありません。</p>';
         return h;
       }
       S.series = null;
@@ -218,10 +221,10 @@
     if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
     html += group('作品', gs.map(g => {
       // キャラのいない作品は、ふつうのタグとしてその場で選べるようにする
-      if (g.series && !g.chars.length) return tagBtn(g.series.t, g.series.ja);
+      if (g.series && !g.chars.length && !g.costumes.length) return tagBtn(g.series.t, g.series.ja);
       const en = g.series ? g.series.t : '', label = g.series ? g.series.ja || en : 'その他の作品';
       const sub = S.prefs.en && en && label !== en ? `<span class="en">${esc(en)}</span>` : '';
-      return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${g.chars.length} 人 ›</span></button>`;
+      return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${cntText(g)} ›</span></button>`;
     }).join(''), `${gs.length} 作品・人気順`);
     return html;
   }

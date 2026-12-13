@@ -72,7 +72,8 @@
 
   // カテゴリの辞書タグ（手選びに無いもの）を件数順に
   function dictForCat(cat, adultOk) {
-    return (BYCAT[cat] || []).filter(e => !LOWER.has(e.key) && !HIDDEN.has(e.key) && (adultOk || !e.adult));
+    // 作品の衣装（服装で作品が付いているもの）は、作品の中に出す
+    return (BYCAT[cat] || []).filter(e => !LOWER.has(e.key) && !HIDDEN.has(e.key) && (adultOk || !e.adult) && !(e.series && cat !== 'character'));
   }
 
   // 利用者が一覧から消したタグ（小文字・空白区切りで持つ）
@@ -83,11 +84,16 @@
   // 作品ごとのキャラクター。作品が辞書に無い（または消した）キャラは「その他の作品」（key ''）へ
   function seriesGroups(adultOk) {
     const groups = new Map();
-    (BYCAT.series || []).forEach(e => { if (!HIDDEN.has(e.key) && (adultOk || !e.adult)) groups.set(e.key, { series: e, chars: [] }); });
-    const rest = { series: null, chars: [] };
+    (BYCAT.series || []).forEach(e => { if (!HIDDEN.has(e.key) && (adultOk || !e.adult)) groups.set(e.key, { series: e, chars: [], costumes: [] }); });
+    const rest = { series: null, chars: [], costumes: [] };
     (BYCAT.character || []).forEach(e => {
       if (HIDDEN.has(e.key) || (!adultOk && e.adult)) return;
       (groups.get(e.series) || rest).chars.push(e);
+    });
+    (BYCAT.clothing || []).forEach(e => {
+      if (!e.series || HIDDEN.has(e.key) || LOWER.has(e.key) || (!adultOk && e.adult)) return;
+      const g = groups.get(e.series);
+      if (g) g.costumes.push(e);
     });
     const list = Array.from(groups.values());
     if (rest.chars.length) list.push(rest);

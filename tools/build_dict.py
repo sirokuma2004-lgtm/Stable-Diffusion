@@ -233,6 +233,25 @@ SERIES_MERGE = [(re.compile(p), parent) for p, parent in [
 ]]
 
 
+# 同じ意味のタグを1つにまとめる（子 → 親。子は親の別名として検索に残す）
+TAG_MERGE = {
+    "shining": "glowing", "shaking": "trembling", "chewing": "biting", "drawing sword": "unsheathing",
+    "falling star": "shooting star", "dissolving": "melting", "nose ring": "nose piercing", "trolling": "teasing",
+    "swing set": "swing", "holding bow (ornament)": "holding ribbon", "holding leg": "holding legs",
+    "holding pan": "holding frying pan", "holding shoe": "holding footwear", "glowing hands": "glowing hand",
+    "holding juice box": "holding carton", "adjusting shoe": "adjusting footwear", "mixing": "stirring",
+    "recharging": "charging device", "covered piercing": "piercing through clothes", "hat writing": "headwear writing",
+    "presenting tanlines": "revealing tanlines", "clutching head": "cradling head", "hanging on": "dangling",
+    "marching band baton": "holding baton",
+    "shoulder sash": "sash", "garter belt": "garter straps", "string panties": "side-tie panties",
+    "gym shirt": "gym uniform", "tilted hat": "tilted headwear", "bow choker": "ribbon choker",
+    "undone bikini": "untied bikini", "footwear ribbon": "footwear bow", "sleep mask": "eye mask",
+    "cross-laced sandals": "gladiator sandals", "lace-up sleeves": "cross-laced sleeves", "bandolier": "ammunition belt",
+    "torn mask": "broken mask", "floral dress": "floral print dress", "hoop skirt": "crinoline",
+    "bow swimsuit": "ribbon-trimmed swimsuit",
+}
+
+
 def merged_series(name: str) -> str:
     for pat, parent in SERIES_MERGE:
         if pat.search(name):
@@ -245,12 +264,12 @@ def qualifier_series(name: str) -> str:
     return QUALIFIER_SERIES.get(m.group(1), "") if m else ""
 
 
-def char_series(chars: list[str]) -> dict[str, list]:
-    """キャラごとに、一緒に付く作品タグ [名前, 頻度, 件数] を上位5件まで取得する。"""
-    p = CACHE / "char_series.json"
+def char_series(chars: list[str], cache: str = "char_series", what: str = "キャラ") -> dict[str, list]:
+    """タグごとに、一緒に付く作品タグ [名前, 頻度, 件数] を上位5件まで取得する。"""
+    p = CACHE / f"{cache}.json"
     have: dict[str, list] = json.loads(p.read_text("utf-8")) if p.exists() else {}
     todo = [t for t in chars if t not in have and not qualifier_series(t)]
-    print(f"キャラの作品: 取得済み {len(chars) - len(todo)} 件、新規 {len(todo)} 件")
+    print(f"{what}の作品: 取得済み {len(chars) - len(todo)} 件、新規 {len(todo)} 件")
     for i, t in enumerate(todo):
         q = urllib.parse.urlencode({"query": t, "category": "copyright", "limit": 5})
         try:
@@ -566,8 +585,23 @@ def main():
     gone_series = {s for s in all_series if s.replace(" ", "_") in USER_EXCLUDE or s in USER_EXCLUDE}
     cs = char_series([n for n, c, _ in pick if c == 4])
     dropped = 0
+    # 作品の衣装（その作品の絵にほぼ必ず付く服装）も作品に付ける。作品の中に出し、服装の一覧からは外す
+    cos = char_series([r[0].replace(" ", "_") for r in out if r[2] == "clothing"], "costume_series", "服装")
+    costumes = 0
     for r in out:
         r.append("")
+        if r[2] == "clothing":
+            q = qualifier_series(r[0].replace(" ", "_"))
+            cands = [(sp(merged_series(n) or n), f) for n, f, _ in cos.get(r[0].replace(" ", "_"), [])
+                     if n != "original" and f >= 0.5]
+            best = sp(q) if q else (max(cands, key=lambda x: x[1])[0] if cands else "")
+            if best in gone_series:
+                r[6] = None  # 消した作品の衣装は一緒に消す
+                dropped += 1
+            elif best in all_series:
+                r[6] = best
+                costumes += 1
+            continue
         if r[2] != "character":
             continue
         q = qualifier_series(r[0].replace(" ", "_"))
@@ -592,10 +626,18 @@ def main():
             dropped += 1
         else:
             r[6] = best
-    print(f"作品を消したため外したキャラ: {dropped} 件")
+    print(f"作品の衣装: {costumes} 件、作品を消したため外したキャラ・衣装: {dropped} 件")
 
     # 利用者が外した語は、日本語名の組み立てに使ったあとで取り除く
     out = [r for r in out if not (r[2] == "series" and merged_series(r[0].replace(" ", "_")))]
+    byname = {r[0]: r for r in out}
+    for child, parent in TAG_MERGE.items():
+        if child in byname and parent in byname:
+            al = byname[parent][4]
+            for x in (child, byname[child][3]):
+                if x and x not in al and x != byname[parent][3]:
+                    al.append(x)
+    out = [r for r in out if not (r[0] in TAG_MERGE and TAG_MERGE[r[0]] in byname)]
     out = [r for r in out if r[6] is not None and r[0].replace(" ", "_") not in USER_EXCLUDE and r[0] not in USER_EXCLUDE]
     for r in out:
         if not r[6]:
