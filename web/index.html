@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#14171d">
+<title>Prompt Atelier</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app" data-view="tags">
+
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><h1>Prompt Atelier</h1></div>
+    <nav class="top-nav" aria-label="画面切り替え">
+      <button class="tn" data-go="create" id="tnCreate">作成</button>
+      <button class="tn" data-go="gallery" id="tnGallery">ギャラリー</button>
+    </nav>
+    <button class="conn" id="connPill" title="接続設定">
+      <span class="dot" id="connDot"></span><span id="connText">未接続</span>
+    </button>
+    <button class="icon-btn" id="btnSettings" aria-label="設定">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+    </button>
+  </header>
+
+  <main class="work" id="work">
+    <!-- カテゴリ -->
+    <nav class="pane cats" id="cats" aria-label="カテゴリ"></nav>
+
+    <!-- タグパレット -->
+    <section class="pane palette" data-panel="tags" aria-label="タグ">
+      <div class="ptools">
+        <input id="search" class="input search" type="search" placeholder="タグを検索（日本語・英語）" autocomplete="off">
+        <div class="seg" id="modeSeg" role="group" aria-label="クリックで追加する先">
+          <button data-m="pos" class="on">ポジ</button><button data-m="neg">ネガ</button>
+        </div>
+      </div>
+      <div id="palette" class="palette-body"></div>
+      <div class="mytag">
+        <div class="mytag-row">
+          <input id="myInput" class="input" placeholder="自由入力（日本語は英語に翻訳）" autocomplete="off">
+          <button class="btn sm pos" id="myAddPos">ポジに追加</button>
+          <button class="btn sm neg" id="myAddNeg">ネガに追加</button>
+          <button class="btn sm" id="mySave" title="カテゴリにマイタグとして保存">保存</button>
+        </div>
+        <div class="mytag-preview" id="myPreview"></div>
+      </div>
+    </section>
+
+    <!-- プロンプト -->
+    <section class="pane composer" data-panel="prompt" aria-label="プロンプト">
+      <div class="presets" id="presets"></div>
+      <div class="sec">
+        <div class="sec-h"><b class="p">ポジティブ</b><span class="tok" id="tokP"></span>
+          <button class="link" data-clear="pos">クリア</button></div>
+        <div class="chips" id="chipsP"></div>
+      </div>
+      <div class="sec">
+        <div class="sec-h"><b class="n">ネガティブ</b><span class="tok" id="tokN"></span>
+          <button class="link" data-clear="neg">クリア</button></div>
+        <div class="chips" id="chipsN"></div>
+      </div>
+      <div class="sec opts">
+        <label class="ck"><input type="checkbox" id="optSort" checked>最適な順序に並べ替え</label>
+        <label class="ck"><input type="checkbox" id="optUnderscore">アンダースコアを空白に</label>
+        <label class="ck"><input type="checkbox" id="optBreak">ブロックごとに BREAK</label>
+      </div>
+      <div class="sec">
+        <div class="out-h"><span>Positive</span><button class="btn sm pos" data-copy="pos">コピー</button></div>
+        <div class="out" id="outP"></div>
+        <div class="out-h"><span>Negative</span><button class="btn sm neg" data-copy="neg">コピー</button></div>
+        <div class="out" id="outN"></div>
+        <button class="link import" id="btnImport">既存のプロンプトを貼り付けて読み込む</button>
+      </div>
+    </section>
+
+    <!-- 生成 -->
+    <section class="pane gen" data-panel="gen" aria-label="生成">
+      <div class="gen-offline" id="genOffline" hidden>
+        <p id="genOfflineMsg">ホストPCに接続されていません。</p>
+        <button class="btn" id="genRetry">再接続</button>
+        <button class="btn" id="genOpenSettings">接続設定を開く</button>
+      </div>
+      <div class="gen-summary" id="genSummary"></div>
+      <div class="field">
+        <label for="gModel">モデル</label>
+        <select id="gModel" class="input"></select>
+      </div>
+      <div class="field">
+        <label>LoRA</label>
+        <div class="lora-row"><div class="lora-list" id="loraActive"></div><button class="btn sm" id="btnLora">＋ 追加</button></div>
+      </div>
+      <div class="field">
+        <label>サイズ</label>
+        <div class="sizes" id="sizes"></div>
+        <div class="wh">
+          <input id="gW" class="input num" type="number" min="64" max="2048" step="8" aria-label="幅">
+          <button class="icon-btn sm" id="swapWH" aria-label="縦横を入れ替え" title="縦横を入れ替え">⇄</button>
+          <input id="gH" class="input num" type="number" min="64" max="2048" step="8" aria-label="高さ">
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field"><label for="gSteps">ステップ</label><input id="gSteps" class="input num" type="number" min="1" max="150"></div>
+        <div class="field"><label for="gCfg">CFG</label><input id="gCfg" class="input num" type="number" min="1" max="30" step="0.5"></div>
+        <div class="field"><label for="gSampler">サンプラー</label><select id="gSampler" class="input"></select></div>
+        <div class="field"><label for="gScheduler">スケジューラ</label><select id="gScheduler" class="input"></select></div>
+        <div class="field"><label for="gSeed">シード</label>
+          <div class="seed"><input id="gSeed" class="input num" type="number" min="-1">
+            <button class="icon-btn sm" id="seedRandom" title="ランダム（-1）" aria-label="ランダム">🎲</button>
+            <button class="icon-btn sm" id="seedLast" title="前回のシード" aria-label="前回のシード">↺</button></div></div>
+        <div class="field"><label for="gBatch">枚数</label>
+          <select id="gBatch" class="input"><option>1</option><option>2</option><option>3</option><option>4</option><option>6</option><option>8</option></select></div>
+      </div>
+      <div class="gen-actions">
+        <button class="btn primary big" id="btnGenerate">生成する</button>
+        <button class="btn big" id="btnStop" hidden>中断</button>
+      </div>
+      <div class="progress" id="progress" hidden>
+        <div class="bar"><i id="progBar"></i></div>
+        <div class="prog-t" id="progText"></div>
+      </div>
+      <div class="results" id="results"></div>
+    </section>
+
+    <!-- ギャラリー -->
+    <section class="gallery" data-panel="gallery" aria-label="ギャラリー">
+      <div class="gal-h">
+        <h2>ギャラリー</h2><span class="tok" id="galCount"></span>
+        <button class="btn sm" id="galReload">更新</button>
+      </div>
+      <div class="gal-grid" id="galGrid"></div>
+      <div class="gal-foot"><button class="btn" id="galMore" hidden>さらに表示</button></div>
+    </section>
+  </main>
+
+  <nav class="bottomnav" aria-label="画面切り替え">
+    <button data-view="tags">タグ</button>
+    <button data-view="prompt">プロンプト<span class="badge" id="bnCount"></span></button>
+    <button data-view="gen">生成<span class="badge live" id="bnGen" hidden></span></button>
+    <button data-view="gallery">ギャラリー</button>
+  </nav>
+</div>
+
+<!-- 設定 -->
+<dialog id="dlgSettings" class="dlg">
+  <form method="dialog" class="dlg-h"><h2>接続と設定</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <div class="dlg-b">
+    <section id="setRemote">
+      <h3>ホストPCへの接続</h3>
+      <p class="note">ホストPCの Prompt Atelier の「接続と設定」に表示されるアドレスとアクセスキーを入力します。外出先からは Tailscale のアドレス（100. で始まる）を使います。</p>
+      <div class="field"><label for="sBase">ホストのアドレス</label><input id="sBase" class="input" placeholder="http://100.101.102.103:7870" inputmode="url" autocomplete="off"></div>
+      <div class="field"><label for="sKey">アクセスキー</label><input id="sKey" class="input" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters"></div>
+      <div class="row"><button class="btn primary" id="sTest">保存して接続</button><span class="test-msg" id="sTestMsg"></span></div>
+    </section>
+    <section id="setHost" hidden>
+      <h3>このPCがホストです</h3>
+      <p class="note">スマホの Prompt Atelier に、次のアドレスとアクセスキーを入力してください。</p>
+      <div class="kv"><span>アクセスキー</span><code id="hKey"></code><button class="btn sm" data-copytext="hKey">コピー</button></div>
+      <div id="hAddrs" class="addrs"></div>
+      <h3>Forge</h3>
+      <div class="field"><label for="hForge">Forge のアドレス</label><input id="hForge" class="input" autocomplete="off"></div>
+      <p class="note">Forge は起動オプションに <code>--api</code> を付けて起動してください。</p>
+      <div class="field"><label>画像の保存先</label><div class="row"><code id="hDir" class="path"></code><button class="btn sm" id="hOpenDir">フォルダを開く</button></div></div>
+      <div class="row"><button class="btn primary" id="hSave">保存</button><button class="btn" id="hRegen">アクセスキーを作り直す</button><span class="test-msg" id="hMsg"></span></div>
+    </section>
+  </div>
+</dialog>
+
+<!-- LoRA -->
+<dialog id="dlgLora" class="dlg">
+  <form method="dialog" class="dlg-h"><h2>LoRA を追加</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <div class="dlg-b">
+    <div class="row"><input id="loraSearch" class="input" type="search" placeholder="名前で検索" autocomplete="off"><button class="btn sm" id="loraRefresh">再読み込み</button></div>
+    <div id="loraItems" class="lora-items"></div>
+  </div>
+</dialog>
+
+<!-- 読み込み -->
+<dialog id="dlgImport" class="dlg">
+  <form method="dialog" class="dlg-h"><h2>プロンプトを読み込む</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <div class="dlg-b">
+    <p class="note">WebUI のプロンプトをそのまま貼り付けてください。強調 <code>(tag:1.2)</code> や <code>&lt;lora:name:0.8&gt;</code> も読み取ります。今の内容は置き換えられます。</p>
+    <div class="field"><label for="impPos">ポジティブ</label><textarea id="impPos" class="input" rows="4"></textarea></div>
+    <div class="field"><label for="impNeg">ネガティブ</label><textarea id="impNeg" class="input" rows="3"></textarea></div>
+    <div class="row"><button class="btn primary" id="impApply">読み込む</button></div>
+  </div>
+</dialog>
+
+<!-- マイタグ保存先 / プリセット名 -->
+<dialog id="dlgPick" class="dlg small">
+  <form method="dialog" class="dlg-h"><h2 id="pickTitle"></h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <div class="dlg-b" id="pickBody"></div>
+</dialog>
+
+<!-- 画像ビューア -->
+<dialog id="dlgView" class="dlg viewer">
+  <div class="v-top">
+    <button class="icon-btn" id="vPrev" aria-label="前の画像">‹</button>
+    <span class="v-pos" id="vPos"></span>
+    <button class="icon-btn" id="vNext" aria-label="次の画像">›</button>
+    <form method="dialog" class="v-close"><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  </div>
+  <div class="v-img"><img id="vImg" alt="生成画像"></div>
+  <div class="v-info">
+    <div class="v-actions">
+      <button class="btn primary" id="vReuse">この設定を再利用</button>
+      <button class="btn" id="vReuseSeed">シードも固定して再利用</button>
+      <button class="btn" id="vSave">端末に保存</button>
+      <button class="btn danger" id="vDelete">削除</button>
+    </div>
+    <dl class="v-meta" id="vMeta"></dl>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="js/tags.js"></script>
+<script src="js/prompt.js"></script>
+<script src="js/api.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
