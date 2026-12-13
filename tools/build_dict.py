@@ -244,7 +244,8 @@ NOISE = re.compile(r"イラスト|の日|化$|ロング|ショート|好き|祭�
 MINOR_JA = re.compile(r"ロリ|ショタ|幼女|幼児|幼稚|子供|子ども|こども|児童|小学|中学|園児|JS|JC|ペド")
 
 # 語の途中に含まれていても除外する（lolidom, toddlercon など）。lolita fashion は服装なので残す
-EXCLUDE_ANY = re.compile(r"loli(?!ta)|shota|toddler|babywearing")
+# 語の頭でだけ見る（hololive の中の loli などを巻き込まない）
+EXCLUDE_ANY = re.compile(r"(?:^|[_(-])(?:loli(?!ta)|shota|toddler|babywearing)")
 
 # 利用者の希望で辞書に入れないタグ（派生タグも含む）
 USER_EXCLUDE = {

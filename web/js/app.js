@@ -156,7 +156,7 @@
       return;
     }
     if (!q && S.cat === 'series' && S.series == null) {
-      $('#hint').innerHTML = '<span>作品を押すと、その作品のキャラクターが出ます</span><span>作品名のタグは中に入ってから選べます</span>';
+      $('#hint').innerHTML = '<span>「人 ›」の付いた作品は、押すとキャラクターが出ます</span><span>作品名のタグは中で選べます</span>';
       return;
     }
     $('#hint').innerHTML = neg
@@ -217,9 +217,11 @@
     const mine = ['series', 'character'].flatMap(id => S.lib.mytags[id] || []).filter(([en]) => okTag(en));
     if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
     html += group('作品', gs.map(g => {
+      // キャラのいない作品は、ふつうのタグとしてその場で選べるようにする
+      if (g.series && !g.chars.length) return tagBtn(g.series.t, g.series.ja);
       const en = g.series ? g.series.t : '', label = g.series ? g.series.ja || en : 'その他の作品';
       const sub = S.prefs.en && en && label !== en ? `<span class="en">${esc(en)}</span>` : '';
-      return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${g.chars.length ? g.chars.length + ' 人 ›' : '›'}</span></button>`;
+      return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${g.chars.length} 人 ›</span></button>`;
     }).join(''), `${gs.length} 作品・人気順`);
     return html;
   }
