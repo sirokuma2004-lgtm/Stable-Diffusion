@@ -13038,3 +13038,1300 @@ cum on male
 cum on penis
 cum on feet
 cum on hands
+
+# アクション・服装の組み合わせタグ（手入力で指定する運用。〜を持つ・〜を直す・外した〜・脱ぐ・部位ごとのピアス・柄/素材/飾り＋服）
+holding weapon
+holding sword
+holding food
+plaid skirt
+frilled dress
+frilled skirt
+holding cup
+holding gun
+striped thighhighs
+holding phone
+holding book
+striped panties
+frilled apron
+frilled bikini
+ribbed sweater
+denim shorts
+unworn headwear
+striped shirt
+holding umbrella
+holding staff
+torn pantyhose
+striped bikini
+fishnet pantyhose
+fur-trimmed jacket
+holding flower
+unworn hat
+holding unworn clothes
+holding knife
+holding bag
+frilled shirt
+print bikini
+holding bottle
+holding fan
+holding microphone
+holding tray
+holding polearm
+print shirt
+holding poke ball
+holding instrument
+print kimono
+fishnet thighhighs
+torn thighhighs
+holding animal
+fur-trimmed coat
+holding bouquet
+unworn eyewear
+holding stuffed toy
+holding plate
+star earrings
+cross necklace
+holding fruit
+lace-trimmed bra
+holding another's wrist
+lace-trimmed panties
+frilled hairband
+striped dress
+o-ring bikini
+heart earrings
+holding gift
+spiked bracelet
+crescent hat ornament
+striped necktie
+holding chopsticks
+holding spoon
+print thighhighs
+fur-trimmed gloves
+holding fork
+holding cigarette
+torn shirt
+holding can
+fur-trimmed cape
+holding bow (weapon)
+see-through shirt
+holding candy
+holding card
+star hat ornament
+holding wand
+fur-trimmed dress
+holding paper
+frilled choker
+striped pantyhose
+plaid vest
+pearl necklace
+frilled panties
+print gloves
+holding hat
+frilled bra
+holding ball
+vertical-striped thighhighs
+unworn panties
+torn pants
+print dress
+vertical-striped shirt
+cross earrings
+plaid shirt
+holding pen
+unworn skirt
+adjusting headwear
+holding camera
+print panties
+mismatched gloves
+holding lollipop
+frilled thighhighs
+striped socks
+plaid scarf
+holding removed eyewear
+barbell piercing
+print pantyhose
+holding broom
+holding shield
+holding bowl
+striped skirt
+leather jacket
+frilled gloves
+polka dot panties
+striped jacket
+striped scarf
+striped ribbon
+unworn jacket
+print skirt
+torn dress
+holding strap
+holding own arm
+heart necklace
+unworn mask
+heart choker
+holding towel
+animal ear piercing
+holding box
+holding mask
+holding axe
+holding pom poms
+chain necklace
+holding scythe
+holding drink
+fur-trimmed boots
+o-ring choker
+vertical-striped dress
+holding another's arm
+plaid dress
+holding dagger
+ribbed shirt
+torn skirt
+holding pokemon
+see-through dress
+polka dot bikini
+diagonal-striped necktie
+flower earrings
+holding leash
+checkered skirt
+frilled one-piece swimsuit
+two-sided cape
+holding flag
+unworn bra
+holding controller
+frilled kimono
+checkered scarf
+two-sided jacket
+holding doll
+striped pants
+holding underwear
+holding basket
+holding smoking pipe
+adjusting swimsuit
+holding hammer
+lace panties
+holding paintbrush
+holding sheath
+crescent earrings
+holding arrow
+torn cape
+unworn helmet
+holding sign
+lace-trimmed dress
+frilled socks
+fur scarf
+frilled ribbon
+holding handheld game console
+holding clipboard
+holding baseball bat
+holding syringe
+feather earrings
+ribbed dress
+unworn shirt
+fur coat
+mismatched bikini
+striped bra
+holding popsicle
+denim skirt
+holding lantern
+plaid necktie
+holding sack
+torn shorts
+nose piercing
+see-through skirt
+holding panties
+holding game controller
+holding pencil
+holding swim ring
+ribbon-trimmed skirt
+ribbon-trimmed thighhighs
+studded belt
+star choker
+holding stick
+horizontal-striped thighhighs
+see-through leotard
+floral print kimono
+lace bra
+vertical-striped skirt
+lip piercing
+plaid bikini
+adjusting gloves
+eyebrow piercing
+holding whip
+star necklace
+holding cane
+vertical-striped pantyhose
+lace-trimmed thighhighs
+holding helmet
+checkered necktie
+plaid pants
+holding scissors
+polka dot dress
+striped sweater
+holding balloon
+holding pillow
+pearl earrings
+holding leaf
+holding ice cream
+skull earrings
+holding brush
+leather belt
+plaid jacket
+holding water gun
+checkered kimono
+holding shoes
+holding gohei
+striped shorts
+frilled shorts
+fur-trimmed skirt
+holding guitar
+striped kimono
+fur-trimmed kimono
+fishnet gloves
+cross-laced dress
+latex gloves
+industrial piercing
+spiked choker
+holding vegetable
+polka dot bra
+striped gloves
+unworn boots
+print jacket
+holding hose
+holding fishing rod
+holding ladle
+leather gloves
+holding jacket
+holding stylus
+tail piercing
+fur-trimmed shorts
+unworn socks
+flower necklace
+unworn gloves
+lace choker
+holding tablet pc
+holding own tail
+two-sided coat
+holding needle
+holding saucer
+lace-trimmed skirt
+holding bucket
+print bra
+argyle pantyhose
+holding violin
+pinstripe shirt
+frilled leotard
+vertical-striped jacket
+camouflage jacket
+holding cotton candy
+ribbon-trimmed dress
+leather boots
+see-through jacket
+denim jacket
+holding beachball
+torn jacket
+holding envelope
+fur cape
+torn scarf
+holding megaphone
+holding pizza
+camouflage pants
+pinstripe jacket
+holding riding crop
+holding notebook
+torn leotard
+lace gloves
+holding ribbon
+torn gloves
+ribbed leotard
+holding drumsticks
+argyle thighhighs
+lace-trimmed gloves
+holding jewelry
+holding letter
+holding chocolate
+unworn dress
+torn panties
+two-sided dress
+lace-trimmed choker
+holding fireworks
+anchor necklace
+polka dot swimsuit
+plaid panties
+holding legs
+linked piercing
+holding branch
+unworn coat
+holding another's leg
+leather pants
+cross choker
+holding behind back
+flower choker
+o-ring belt
+anchor choker
+holding suitcase
+holding money
+adjusting legwear
+diamond hairband
+vertical-striped pants
+holding teapot
+frilled jacket
+spiked hairband
+adjusting necktie
+holding frying pan
+print shorts
+holding remote control
+animal slippers
+holding wrench
+holding skull
+holding detached head
+metal hairband
+striped hairband
+polka dot skirt
+holding crepe
+holding creature
+polka dot shirt
+lace-trimmed hairband
+vertical-striped bikini
+holding plectrum
+print necktie
+holding microphone stand
+holding coin
+fishnet socks
+torn swimsuit
+holding mop
+holding toy
+holding footwear
+holding chain
+holding cake
+skull necklace
+lace-trimmed shirt
+back-print panties
+holding test tube
+vertical-striped socks
+chain headband
+studded choker
+holding watermelon
+holding bow (music)
+two-sided skirt
+holding scroll
+polka dot ribbon
+ribbed socks
+checkered shirt
+fur-trimmed shirt
+holding briefcase
+mouth piercing
+holding heart
+fur boots
+holding swimsuit
+striped vest
+fur jacket
+leather armor
+holding burger
+holding breath
+holding shovel
+holding cross
+holding mirror
+holding shirt
+holding photo
+striped one-piece swimsuit
+plaid ribbon
+vertical-striped shorts
+labret piercing
+holding pole
+holding spatula
+mismatched earrings
+argyle sweater
+plaid bra
+vertical-striped kimono
+strawberry panties
+holding toothbrush
+holding necklace
+holding magnifying glass
+holding newspaper
+holding skewer
+holding map
+unworn necktie
+holding key
+satin panties
+ribbed thighhighs
+removing jacket
+holding glowstick
+unworn shorts
+unworn bikini
+adjusting panties
+holding ice cream cone
+torn coat
+o-ring swimsuit
+fruit hat ornament
+diamond earrings
+holding quill
+holding trident
+checkered dress
+holding bra
+vertical-striped panties
+fur-trimmed thighhighs
+holding plant
+holding surfboard
+holding own foot
+print sweater
+holding carton
+cross-laced skirt
+adjusting scarf
+pinstripe pants
+holding another's foot
+holding pocky
+holding egg
+spiked ear piercing
+holding scepter
+fur-trimmed leotard
+holding torch
+holding flute
+holding gem
+latex leotard
+plaid shorts
+holding whisk
+pinstripe dress
+torn bike shorts
+striped coat
+holding lighter
+holding bell
+print swimsuit
+holding crossbow
+holding spring onion
+holding rope
+see-through panties
+holding with tail
+pearl thong
+holding marker
+crescent necklace
+holding crowbar
+holding notepad
+holding candle
+holding watering can
+holding flask
+leaf hat ornament
+holding binoculars
+holding menu
+fur-trimmed bikini
+print scarf
+print pants
+checkered hairband
+adjusting buruma
+holding feather
+print socks
+cross-laced bikini
+front-print panties
+holding blanket
+anchor earrings
+unworn thighhighs
+holding chainsaw
+camouflage shirt
+holding reins
+holding jar
+fur choker
+torn socks
+holding necktie
+holding handcuffs
+unworn pants
+holding another's tail
+holding comb
+heart belt
+holding whistle
+holding mahjong tile
+floral print dress
+print ribbon
+fur bikini
+holding sketchbook
+see-through one-piece swimsuit
+unworn necklace
+latex thighhighs
+holding shower head
+heart panties
+holding flower pot
+zipper skirt
+holding paddle
+holding mallet
+unworn scarf
+holding carrot
+holding club
+unworn hairband
+adjusting footwear
+holding scarf
+holding torpedo
+studded gloves
+vertical-striped vest
+holding pregnancy test
+torn bikini
+removing eyewear
+striped belt
+adjusting leotard
+frilled vest
+zipper dress
+plaid apron
+o-ring panties
+print hairband
+metal gloves
+holding pocket watch
+pinstripe vest
+holding milk carton
+vertical-striped bra
+holding palette
+holding pickaxe
+holding own wrist
+skull hat ornament
+spiked armor
+holding lightsaber
+spiked belt
+holding barcode scanner
+holding racket
+holding flashlight
+ribbon-trimmed shirt
+holding own leg
+print apron
+adjusting another's clothes
+torn sweater
+floral print bikini
+holding handkerchief
+holding cigar
+holding duster
+holding pumpkin
+holding petal
+feather dress
+camouflage bikini
+spiked jacket
+latex boots
+unworn swimsuit
+holding pointer
+print leotard
+holding butterfly net
+unworn cape
+ribbon-trimmed bra
+skull belt
+holding bass guitar
+holding star
+holding cloth
+torn kimono
+holding bone
+adjusting bra
+holding cape
+holding orb
+holding cookie
+holding sponge
+holding pendulum
+holding string
+pinstripe skirt
+chain belt
+holding grenade
+ribbon-trimmed bikini
+heart hat ornament
+holding magazine
+holding mace
+holding hair brush
+holding crown
+holding clothes hanger
+holding calligraphy brush
+lace-trimmed bikini
+spiked gloves
+zipper leotard
+holding headphones
+flower hairband
+holding coat
+removing bra
+holding pastry bag
+adjusting goggles
+camouflage skirt
+holding earphones
+spiked headband
+labia piercing
+holding ring
+vertical-striped gloves
+unworn kimono
+ribbon-trimmed panties
+ribbed panties
+lace-trimmed apron
+holding wallet
+argyle dress
+unworn pantyhose
+see-through raincoat
+holding chalk
+torn bra
+polka dot hairband
+holding tanzaku
+spiked boots
+cherry earrings
+ribbon-trimmed gloves
+wet pantyhose
+argyle socks
+see-through bikini
+holding mushroom
+plaid coat
+see-through thighhighs
+gingham apron
+holding stethoscope
+checkered ribbon
+holding doughnut
+vertical-striped necktie
+holding baton
+holding gloves
+unworn belt
+see-through bra
+print cape
+holding tongs
+holding cage
+holding goggles
+holding drinking straw
+feather necklace
+latex dress
+camouflage shorts
+holding hair dryer
+holding skateboard
+spider lily print
+leaf bikini
+metal belt
+holding cooking pot
+feather coat
+print eyepatch
+anchor hat ornament
+holding party popper
+holding unworn skirt
+holding unworn dress
+holding screwdriver
+fur-trimmed vest
+holding rocket launcher
+polka dot necktie
+corset piercing
+feather-trimmed jacket
+polka dot scarf
+leather skirt
+holding lead pipe
+chain earrings
+holding case
+holding chess piece
+cross-laced shorts
+holding hand grip
+unworn armor
+plaid socks
+frilled coat
+holding spork
+vertical-striped scarf
+holding shell
+holding cannon
+holding bomb
+holding folder
+checkered bikini
+holding golf club
+removing mask
+holding trophy
+see-through gloves
+diagonal-striped shirt
+holding oar
+holding bento
+removing glove
+two-sided gloves
+holding candy apple
+skull choker
+holding anchor
+holding shuriken
+o-ring dress
+crescent choker
+lace-trimmed ribbon
+holding boots
+holding gourd
+removing shoes
+cheek piercing
+vertical-striped one-piece swimsuit
+torn ribbon
+torn leggings
+holding collar
+adjusting hood
+holding ticket
+holding lamp
+removing legwear
+lace thighhighs
+holding walkie-talkie
+torn boots
+satin bra
+holding candy cane
+vertical-striped coat
+cross-laced one-piece swimsuit
+holding flamethrower
+leaf earrings
+holding cable
+ribbed swimsuit
+zipper bikini
+print coat
+spike piercing
+holding crayon
+holding eyeball
+fur-trimmed armor
+ribbon-trimmed apron
+holding boxcutter
+holding utensil
+holding bullet
+holding tennis racket
+striped apron
+frilled boots
+ribbon-trimmed hairband
+wing cape
+holding wreath
+torn vest
+holding rattle
+striped leotard
+holding scale
+holding rock
+unworn sweater
+unworn vest
+studded jacket
+holding magazine (weapon)
+striped headband
+mismatched thighhighs
+strawberry earrings
+metal bikini
+holding snowball
+snowflake earrings
+holding laptop
+frilled necktie
+unworn ribbon
+holding dice
+holding chibi
+holding nail
+holding heart (organ)
+holding legwear
+holding drawing
+fur gloves
+holding ofuda
+fur-trimmed pants
+holding sheet
+pearl choker
+fur-trimmed choker
+holding kettle
+fishnet leotard
+holding cleaver
+see-through coat
+horn piercing
+print umbrella
+mismatched socks
+holding hair ornament
+polka dot apron
+wet shorts
+print hakama
+removing pasties
+argyle shirt
+holding pitchfork
+striped sports bra
+leather shorts
+leather vest
+ribbon-trimmed kimono
+star panties
+wet thighhighs
+argyle scarf
+holding scalpel
+unworn hairclip
+polka dot shorts
+holding sickle
+bridge piercing
+lace-trimmed kimono
+holding sandals
+ribbon-trimmed swimsuit
+vertical-striped sweater
+latex panties
+holding picture frame
+torn necktie
+argyle skirt
+floral print shirt
+checkered jacket
+holding over opposite shoulder
+ribbon-trimmed socks
+holding cigarette pack
+holding hair tie
+see-through cape
+sun earrings
+holding hairband
+see-through sports bra
+fur-trimmed bra
+holding nunchaku
+frilled cape
+flower skirt
+print vest
+holding sewing needle
+unworn collar
+removing sock
+holding vial
+diagonal-striped skirt
+holding stomach
+holding dumbbell
+diamond necklace
+lace hairband
+holding tripod
+holding finger
+holding clover
+holding thermometer
+adjusting headphones
+cross-laced leotard
+holding snowman
+anti-eyebrow piercing
+heart apron
+unworn neckerchief
+plaid hairband
+adjusting bow
+argyle sweater vest
+holding trumpet
+checkered apron
+holding id card
+holding turret
+frilled pants
+checkered vest
+holding cue stick
+satin dress
+flower bikini
+holding telescope
+striped bike shorts
+frenulum piercing
+flower-trimmed dress
+holding miniperson
+leather choker
+polka dot kimono
+holding belt
+holding sandwich
+holding drawing tablet
+floral print sleeves
+holding vase
+holding paper airplane
+checkered panties
+lace dress
+holding manga
+adjusting collar
+striped choker
+holding ruler
+ghost earrings
+holding boombox
+unworn bow
+unworn hoodie
+cross-laced gloves
+see-through pants
+cross-laced pants
+holding pill
+frilled thigh strap
+ribbon-trimmed shorts
+holding razor
+latex pants
+holding own leash
+snowflake choker
+fur-trimmed sweater
+striped cape
+pinstripe thighhighs
+wet jacket
+unworn headband
+holding feet
+removing hat
+cross-laced jacket
+holding with chopsticks
+unworn apron
+vertical-striped sports bra
+adjusting bowtie
+floral print skirt
+heart bikini
+holding bandages
+chin piercing
+holding charm
+horizontal-striped bikini
+holding pinwheel
+ribbed gloves
+adjusting mask
+see-through shorts
+holding another's wrists
+spiked cape
+fur skirt
+gingham skirt
+paw print palms
+torn apron
+unworn earring
+feather-trimmed dress
+holding water
+denim vest
+holding saxophone
+holding tera orb
+removing coat
+holding crystal
+zipper panties
+removing bra under shirt
+holding rod
+camouflage scarf
+latex skirt
+holding mistletoe
+flower dress
+satin bikini
+frilled sweater
+holding hands is lewd
+holding jug
+adjusting shorts
+holding bandaid
+unworn sleeves
+holding veil
+argyle coat
+holding snack
+adjusting strap
+gingham dress
+feather-trimmed coat
+vertical-striped apron
+lace shirt
+polka dot pants
+holding tool
+wet pants
+leaf skirt
+holding dustpan
+diamond choker
+ribbon-trimmed vest
+latex bra
+collarbone piercing
+holding coffee pot
+holding digital media player
+leather bikini
+holding matchstick
+holding eyepatch
+holding cd
+flower panties
+pumpkin skirt
+lace-trimmed leotard
+wet bra
+wet bikini
+print leggings
+holding shawl
+plaid kimono
+strawberry bra
+holding shaker
+holding planet
+lace-trimmed shorts
+fur-trimmed panties
+adjusting skirt
+lace pantyhose
+polka dot jacket
+adjusting hair ornament
+holding organ
+removing bandaid
+polka dot socks
+holding maracas
+holding computer mouse
+adjusting sock
+torn sports bra
+holding candle stand
+wing earrings
+holding ear
+pumpkin hat ornament
+holding rag
+holding banner
+argyle necktie
+holding chair
+polka dot thighhighs
+adjusting sleeves
+see-through apron
+latex bikini
+
+# アクション・服装の組み合わせタグ（2回目：場所＋飾り・重ね着・モチーフのアクセサリーや柄・浮く/光る〜・ミームなど）
+frilled sleeves
+hat ribbon
+eyewear on head
+hat bow
+clothes writing
+frilled shirt collar
+panties under pantyhose
+hat flower
+tail ornament
+frilled bow
+short over long sleeves
+hat feather
+pantyhose under shorts
+leg ribbon
+floating earring
+shorts under skirt
+pinstripe pattern
+ear bow
+arm ribbon
+object on head
+flag print
+tail bow
+plaid bow
+dress bow
+waist bow
+frilled collar
+horn ribbon
+frilled hat
+arm belt
+fur hat
+thighhighs under boots
+tail ribbon
+bike shorts under skirt
+food print
+leaf print
+wrist ribbon
+floating clothes
+rose print
+glowing weapon
+ear ribbon
+chest belt
+print bow
+thigh belt
+food on head
+torn sleeves
+sphere earrings
+horn bow
+plaid bowtie
+pendant choker
+print bowtie
+ankle ribbon
+flaming eye
+starry sky print
+dress flower
+magatama necklace
+hand in panties
+carrot necklace
+glowing sword
+thigh ribbon
+constellation print
+cherry blossom print
+leg belt
+sleeve bow
+triangle earrings
+hand on eyewear
+hands on headwear
+bow earrings
+strawberry print
+eyewear on headwear
+clover print
+cross print
+crescent print
+tooth necklace
+floating cape
+key necklace
+shorts under dress
+magatama earrings
+triangle print
+food-themed earrings
+sleeve ribbon
+wrist bow
+neck tassel
+thighhighs over pantyhose
+print headwear
+flaming weapon
+wing ornament
+eyewear hang
+scarf over mouth
+sparkle print
+frilled sailor collar
+potara earrings
+diving mask on head
+crystal earrings
+jacket over swimsuit
+floating scarf
+plaid hat
+floating weapon
+glowing tattoo
+hand under shirt
+panties on head
+shirt under shirt
+pill earrings
+flaming sword
+shell necklace
+print hoodie
+pants under skirt
+musical note print
+print sleeves
+bike shorts under shorts
+floating card
+hat tassel
+hand in own panties
+floating book
+hat belt
+maple leaf print
+teardrop earrings
+pom pom earrings
+glowing flower
+glowing hand
+peach hat ornament
+panties under shorts
+floating rock
+ankle bow
+floating headgear
+hand on railing
+ear chain
+pantyhose under swimsuit
+space print
+skirt under dress
+ring necklace
+waist ribbon
+peony print
+hand in another's panties
+panties over pantyhose
+cherry print
+leggings under shorts
+floating skull
+panties over garter belt
+flaming hand
+tooth earrings
+floating neckwear
+torn hat
+shirt under dress
+bikini under shorts
+wrist flower
+bead choker
+shirt bow
+bone necklace
+ribbon earrings
+chrysanthemum print
+morning glory print
+pants under dress
+piano print
+special feeling (meme)
+floating sword
+lemon print
+wrist belt
+shell earrings
+floating hair ornament
+underwear writing
+bone print
+glowing petals
+dress ribbon
+socks over pantyhose
+glass writing
+hand under swimsuit
+sword writing
+bandana over mouth
+plaid sleeves
+wave print
+tassel choker
+thigh bow
+glowing lines
+floating head
+flaming skull
+fellatio under mask
+bell earrings
+arm scarf
+shorts under shorts
+watermelon print
+rectangular earrings
+sunflower print
+bucket on head
+grape hat ornament
+plaid collar
+pov cheek grabbing (meme)
+hand under skirt
+moon print
+wing print
+jacket over hoodie
+book on head
+glowing markings
+plaid sailor collar
+putting on headwear
+hand fan writing
+camellia print
+glowing halo
+plum blossom print
+ankh necklace
+jack-o'-lantern earrings
+head under skirt
+girl staring at guy's chest (meme)
+chest bow
+flaming halo
+hand in pants
+pants under shorts
+glowing clothes
+shirt under sweater
+fan screaming at madison beer (meme)
+food writing
+panties under bike shorts
+glowing earrings
+hanafuda earrings
+aura bullying (meme)
+fur sleeves
+lightning bolt earrings
+spade earrings
+floating crown
+no hairband
+eyewear in mouth
+key earrings
+mug writing
+pov cheek warming (meme)
+food-themed hat
+socks over thighhighs
+no choker
+glowing feather
+hand under shorts
+penis under mask
+sweater under shirt
+eyewear around neck
+crying aqua (meme)
+tail belt
+apple print
+lily print
+clover earrings
+jingle bell earrings
+headwear writing
+high school girls posing for google street view (meme)
+balancing on head
+pinstripe hat
+jack-o'-lantern hat ornament
+glowing gem
+glowing arm
+lemon earrings
+crystal necklace
+blood writing
+sand writing
+drakeposting (meme)
+two soyjaks pointing (meme)
+bra on head
+crown earrings
+belt bow
+torn bow
+object in swimsuit
+buruma under skirt
+skirt under kimono
+food-themed hat ornament
+scarf choker
+pineapple print
+bullet necklace
+ankle belt
+petal print
+planet earrings
+print mask
+bullet earrings
+floating hat
+shikairo days dance (meme)
+cardigan under jacket
+print neckerchief
+sweater under jacket
+floating screen
+flaming head
+inverted cross earrings
+yin yang earrings
+rope necklace
+torn hoodie
+me!me!me! dance (meme)
+hand on belt
+object in panties
+sword earrings
+hand in bikini
+prattkeeping (meme)
+glowing armor
+necktie on head
+cat breakdancing (meme)
+woman yelling at cat (meme)
+glowing hot
+panties under swimsuit
+sad cat dance (meme)
+finger writing
+hand on own hat
+lantern earrings
+pinstripe bow
+glowing heart
+fireworks print
+glowing crystal
+forehead writing
+hand in pantyhose
+dice earrings
+blood on mask
+glowing arrow
+glowing fist
+frilled garter belt
+pentagram necklace
+plaid ascot
+cutting out below the eyes is hot (meme)
+orange-shaped earrings
+string choker
+

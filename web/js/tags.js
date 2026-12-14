@@ -106,10 +106,6 @@ window.TAG_DATA = {
         ['reading','読書'], ['writing','書く'], ['eating','食べる'], ['drinking','飲む'], ['sleeping','眠る'],
         ['laughing','笑う'], ['singing','歌う'], ['waving','手を振る'], ['pointing','指差し'], ['reaching','手を伸ばす'], ['hug','抱きしめる'],
       ]},
-      { name: '持ち物', tags: [
-        ['holding weapon','武器を持つ'], ['holding sword','剣を持つ'], ['holding book','本を持つ'], ['holding flower','花を持つ'],
-        ['holding umbrella','傘を持つ'], ['holding phone','スマホを持つ'], ['holding cup','カップを持つ'],
-      ]},
     ]},
     { id: 'play', name: 'プレイ', adult: true, groups: [
       { name: '体位', tags: [
