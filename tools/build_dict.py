@@ -233,6 +233,9 @@ SERIES_MERGE = [(re.compile(p), parent) for p, parent in [
 ]]
 
 
+COSTUME_NAME = re.compile(r"(uniform|outfit|costume|attire|garb|suit|swimsuit|armor)$")
+
+
 # 同じ意味のタグを1つにまとめる（子 → 親。子は親の別名として検索に残す）
 TAG_MERGE = {
     "shining": "glowing", "shaking": "trembling", "chewing": "biting", "drawing sword": "unsheathing",
@@ -592,8 +595,10 @@ def main():
         r.append("")
         if r[2] == "clothing":
             q = qualifier_series(r[0].replace(" ", "_"))
+            # 一般的な服（モブキャップ・下駄など）は東方などに偏っていても衣装にしない。
+            # 「〜の制服」「〜の水着」のような名前で、ほぼその作品にしか付かないものだけ
             cands = [(sp(merged_series(n) or n), f) for n, f, _ in cos.get(r[0].replace(" ", "_"), [])
-                     if n != "original" and f >= 0.5]
+                     if n != "original" and f >= 0.9] if COSTUME_NAME.search(r[0]) else []
             best = sp(q) if q else (max(cands, key=lambda x: x[1])[0] if cands else "")
             if best in gone_series:
                 r[6] = None  # 消した作品の衣装は一緒に消す
