@@ -40,7 +40,7 @@ window.TAG_DATA = {
         ['slim','細身'], ['curvy','グラマー'], ['muscular female','筋肉質'], ['toned','引き締まった体'], ['wide hips','広い腰'], ['thick thighs','太もも'],
       ]},
       { name: '胸', tags: [
-        ['small breasts','小さめ'], ['medium breasts','普通'], ['large breasts','大きめ'], ['huge breasts','とても大きい'], ['cleavage','胸の谷間'],
+        ['small breasts','小さめの胸'], ['medium breasts','普通の胸'], ['large breasts','大きめの胸'], ['huge breasts','とても大きい胸'], ['cleavage','胸の谷間'],
       ]},
     ]},
     { id: 'hair', name: '髪', groups: [

@@ -61,12 +61,12 @@ jobs:
       - name: Install
         run: pip install -r host/requirements.txt pyinstaller==6.11.1
       - name: Check server
-        run: python -c "import sys; sys.path.insert(0, 'host'); import server, app; print(server.VERSION)"
+        run: python -c "import sys; sys.path.insert(0, 'host'); import server, app, tagger; print(server.VERSION, tagger.ort_available())"
       - name: Build exe
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name PromptAtelier --icon host/icon.ico
-          --add-data "web;web" --paths host
+          --add-data "web;web" --paths host --hidden-import tagger --collect-binaries onnxruntime
           host/app.py
       - uses: actions/upload-artifact@v4
         with:

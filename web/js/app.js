@@ -1191,6 +1191,225 @@
       <div class="row"><button class="btn primary" id="impReg">まとめて登録</button></div></section>`;
   }
 
+  // ── 画像から作る（生成情報の読み取り・タグの推定・Civitai で LoRA を探す） ──
+  const IM = { src: null, busy: false, meta: null, tags: null, tagsError: '', tagger: null, sel: new Set(), civ: null, queries: [], onlyBase: true };
+  let imPoll = null;
+  function openExternal(url) {
+    if (window.AndroidBridge && AndroidBridge.openUrl) { AndroidBridge.openUrl(url); return; }
+    if (Api.isAndroid) { location.href = url; return; }
+    if (S.info && S.info.host_local) { Api.openUrl(url).catch(() => window.open(url, '_blank', 'noopener')); return; }
+    window.open(url, '_blank', 'noopener');
+  }
+  const modelFamily = m => {
+    m = (m || '').toLowerCase();
+    if (/pony/.test(m)) return 'Pony';
+    if (/illustrious|noob|ilxl/.test(m)) return 'Illustrious';
+    if (/flux/.test(m)) return 'Flux';
+    if (/xl/.test(m)) return 'SDXL';
+    return 'SD 1.5';
+  };
+  function baseFits(base, fam) {
+    const b = (base || '').toLowerCase();
+    if (fam === 'Pony') return /pony/.test(b);
+    if (fam === 'Illustrious') return /illustrious|noobai/.test(b);
+    if (fam === 'SDXL') return /sdxl|pony|illustrious|noobai/.test(b);
+    if (fam === 'Flux') return /flux/.test(b);
+    return /sd 1/.test(b);
+  }
+  function openImage(src) {
+    clearTimeout(imPoll);
+    Object.assign(IM, { src: null, busy: false, meta: null, tags: null, tagsError: '', tagger: null, sel: new Set(), civ: null, queries: [] });
+    $('#imPrev').hidden = true; $('#imFile').value = '';
+    $('#imNote').textContent = '画像を選ぶと、プロンプトを読み取り、似た絵を出せる LoRA を Civitai で探します。';
+    renderImage();
+    if (!$('#dlgImage').open) $('#dlgImage').showModal();
+    if (src) inspectImage(src);
+  }
+  async function inspectImage(src) {
+    if (!S.online) { toast('ホストPCに接続すると使えます'); return; }
+    IM.src = src; IM.busy = true; IM.civ = null;
+    $('#imPrev').src = src.file ? Api.imageUrl(src.file, false) : src.image; $('#imPrev').hidden = false;
+    $('#imNote').textContent = src.name ? src.name : '';
+    renderImage();
+    try {
+      const r = await Api.inspect(src.file ? { file: src.file } : { image: src.image });
+      IM.meta = r.meta; IM.tags = r.tags; IM.tagger = r.tagger; IM.tagsError = r.tags_error || '';
+      IM.sel = new Set();
+      if (IM.tags) {
+        IM.tags.character.forEach(([t, p]) => { if (p == null || p >= 0.75) IM.sel.add(t); });
+        IM.tags.general.forEach(([t]) => IM.sel.add(t));
+      }
+      IM.queries = Array.from(new Set((IM.tags ? IM.tags.character.map(([t]) => t.replace(/\s*\([^)]*\)\s*$/, '')) : [])
+        .concat(IM.meta ? IM.meta.loras.filter(l => !l.hash).map(l => l.name.replace(/[_-]+/g, ' ').replace(/\s*v?\d+(\.\d+)?$/i, '')) : [])));
+      if (IM.queries.length || (IM.meta && IM.meta.loras.some(l => l.hash))) searchCivitai();
+    } catch (e) { IM.tagsError = e.message; }
+    IM.busy = false; renderImage();
+  }
+  async function searchCivitai() {
+    const hashes = IM.meta ? IM.meta.loras.filter(l => l.hash) : [];
+    if (!IM.queries.length && !hashes.length) { IM.civ = { items: [], error: '探す言葉を入れてください' }; renderImage(); return; }
+    IM.civ = { loading: true, items: [] }; renderImage();
+    try { const r = await Api.civitai(IM.queries, hashes); IM.civ = { items: r.items }; }
+    catch (e) { IM.civ = { items: [], error: e.message }; }
+    renderImage();
+  }
+  async function downloadTagger() {
+    try { IM.tagger = await Api.taggerDownload(); } catch (e) { toast(e.message); return; }
+    const tick = async () => {
+      try { IM.tagger = await Api.tagger(); } catch (e) { imPoll = setTimeout(tick, 3000); return; }
+      renderImage();
+      if (IM.tagger.ready) { if (IM.src && $('#dlgImage').open) inspectImage(IM.src); return; }
+      if (IM.tagger.downloading) imPoll = setTimeout(tick, 1000);
+    };
+    tick();
+  }
+  const fmtCount = n => (n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, '') + '万' : String(n || 0));
+  function renderImage() {
+    const box = $('#imBody');
+    if (!IM.src) { box.innerHTML = S.online ? '' : '<p class="empty">ホストPCに接続すると使えます。</p>'; return; }
+    if (IM.busy) { box.innerHTML = '<p class="empty">画像を調べています…</p>'; return; }
+    let h = '';
+    // 1. 埋め込まれた生成情報
+    if (IM.meta) {
+      const st = IM.meta.settings || {};
+      const sum = [st.Model, st.Size, st.Steps && st.Steps + ' steps', st['CFG scale'] && 'CFG ' + st['CFG scale'], st.Sampler, st.Seed && 'シード ' + st.Seed].filter(Boolean).join(' · ');
+      h += `<section><h3>画像に埋め込まれた生成情報</h3>
+        <p class="note">この画像は Stable Diffusion で作られたものです。作ったときのプロンプトと設定をそのまま読み込めます。</p>
+        <div class="out">${esc(IM.meta.prompt)}</div>
+        ${IM.meta.negative_prompt ? `<div class="out neg-out">${esc(IM.meta.negative_prompt)}</div>` : ''}
+        ${sum ? `<p class="note mono">${esc(sum)}</p>` : ''}
+        ${IM.meta.loras.length ? `<p class="note">使った LoRA：${IM.meta.loras.map(l => `<code>${esc(l.name)}</code>`).join('、')}</p>` : ''}
+        <div class="row"><button class="btn primary" data-im="meta-all">プロンプトと設定を読み込む</button><button class="btn" data-im="meta-prompt">プロンプトだけ読み込む</button></div></section>`;
+    }
+    // 2. 推定したタグ
+    const t = IM.tagger || {};
+    h += '<section><h3>画像から推定したタグ</h3>';
+    if (IM.tags) {
+      const src = { wd14: 'WD14 Tagger で推定', 'forge-tagger': 'Forge の Tagger 拡張で推定', 'forge-deepdanbooru': 'Forge の DeepDanbooru で推定', 'forge-clip': 'Forge の CLIP で推定（文章のため精度は低めです）' }[IM.tags.source] || '';
+      const chip = ([tg, p]) => { const ja = P.jaLabel(tg); return `<button class="itag ${IM.sel.has(tg) ? 'on' : ''}" data-itag="${esc(tg)}" title="${esc(tg)}"><span>${esc(ja || tg)}</span>${p != null ? `<small>${Math.round(p * 100)}</small>` : ''}</button>`; };
+      h += `<p class="note">${esc(src)}${IM.tags.rating && IM.tags.rating.ja ? `・判定：${esc(IM.tags.rating.ja)}` : ''}。押すと選択を切り替えます（数字は確からしさ %）。</p>`;
+      if (IM.tags.character.length) h += `<div class="lab">キャラクター</div><div class="itags">${IM.tags.character.map(chip).join('')}</div>`;
+      h += `<div class="lab">タグ <button class="link" data-im="sel-all">すべて選ぶ</button><button class="link" data-im="sel-none">すべて外す</button></div><div class="itags">${IM.tags.general.map(chip).join('')}</div>
+        <div class="row"><button class="btn primary" data-im="tags-replace">選んだタグで置き換える（${IM.sel.size}）</button><button class="btn" data-im="tags-add">今のタグに追加</button></div>`;
+    } else if (t.builtin && !t.ready) {
+      h += t.downloading
+        ? `<p class="note">判定モデルをダウンロードしています… ${Math.round((t.progress || 0) * 100)}%</p><div class="progress"><div class="bar"><i style="width:${Math.round((t.progress || 0) * 100)}%"></i></div></div>`
+        : `<p class="note">画像からタグを推定するには、判定モデル（WD14 Tagger・約${t.size_mb || 380}MB）をホストPCにダウンロードします。最初の1回だけです。Forge に拡張を入れる必要はありません。</p>
+           ${t.error ? `<p class="note ng">${esc(t.error)}</p>` : ''}<div class="row"><button class="btn primary" data-im="dl">判定モデルをダウンロード</button></div>`;
+    } else {
+      h += `<p class="note">${esc(IM.tagsError || 'タグを推定できませんでした。')}</p>`;
+    }
+    h += '</section>';
+    // 3. Civitai
+    const fam = modelFamily(S.gen.model);
+    h += `<section><h3>Civitai で LoRA を探す</h3>
+      <p class="note">画像に写っているキャラクターや、画像に書かれた LoRA から探します。似た絵柄そのものを探す仕組みは Civitai に無いため、名前で探します。</p>
+      <div class="qchips">${IM.queries.map(q => `<span class="hidtag"><span>${esc(q)}</span><button class="btn sm" data-qdel="${esc(q)}">✕</button></span>`).join('')}</div>
+      <form class="row" id="civForm"><input class="input" id="civQ" placeholder="キャラクター名・作品名・画風など（英語）" autocomplete="off"><button class="btn" type="submit">追加して探す</button></form>
+      <label class="ck"><input type="checkbox" id="civBase" ${IM.onlyBase ? 'checked' : ''}>今のモデル（${esc(fam)}）向けだけ表示</label>`;
+    if (IM.civ) {
+      if (IM.civ.loading) h += '<p class="empty">Civitai で探しています…</p>';
+      else if (IM.civ.error) h += `<p class="empty">${esc(IM.civ.error)}</p>`;
+      else {
+        let items = IM.civ.items.filter(it => S.prefs.adult || !it.nsfw);
+        const all = items.length;
+        if (IM.onlyBase) items = items.filter(it => it.exact || baseFits(it.base, fam));
+        items.sort((a, b) => (b.exact ? 1 : 0) - (a.exact ? 1 : 0));
+        h += items.length ? `<div class="civs">${items.map(it => `<div class="civ">
+            ${it.thumb ? `<img src="${esc(it.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="${it.thumb_nsfw && S.prefs.blur ? 'nsfw' : ''}">` : '<div class="noimg"></div>'}
+            <div class="civ-b">
+              <b title="${esc(it.name)}">${esc(it.name)}</b>
+              <div class="civ-m"><span class="badge ${baseFits(it.base, fam) ? 'fit' : ''}">${esc(it.base || '?')}</span>${it.exact ? '<span class="badge exact">画像で使われたもの</span>' : ''}<span>↓ ${fmtCount(it.downloads)}</span>${it.creator ? `<span>${esc(it.creator)}</span>` : ''}</div>
+              ${it.words.length ? `<div class="civ-w">${it.words.slice(0, 8).map(w => `<button class="link" data-word="${esc(w)}" title="プロンプトに追加">${esc(w)}</button>`).join('')}</div>` : ''}
+              <div class="row"><button class="btn sm" data-civ="${it.id}" data-host="civitai.com">civitai.com で開く</button><button class="btn sm" data-civ="${it.id}" data-host="civitai.red">civitai.red で開く</button></div>
+            </div></div>`).join('')}</div>`
+          : `<p class="empty">${all ? `今のモデル向けの LoRA は見つかりませんでした（ほかのモデル向けが ${all} 件あります）。` : '見つかりませんでした。'}</p>`;
+      }
+    } else h += `<div class="row"><button class="btn" data-im="civ">探す</button></div>`;
+    h += '</section>';
+    box.innerHTML = h;
+  }
+  // 生成情報の設定を、今の生成設定に反映する
+  function applyMetaSettings(st) {
+    const g = S.gen, info = S.info || {};
+    const num = k => (st[k] != null && st[k] !== '' && !isNaN(+st[k]) ? +st[k] : null);
+    if (num('Steps')) g.steps = num('Steps');
+    if (num('CFG scale')) g.cfg = num('CFG scale');
+    if (st.Sampler) g.sampler = st.Sampler;
+    if (st['Schedule type']) g.scheduler = st['Schedule type'];
+    if (num('Seed') != null) g.seed = num('Seed');
+    const m = /^(\d+)x(\d+)$/.exec(st.Size || '');
+    if (m) { g.aspect = 'custom'; g.w = +m[1]; g.h = +m[2]; }
+    if (st.Model) {
+      const hit = (info.models || []).find(t => t.toLowerCase().startsWith(st.Model.toLowerCase()));
+      if (hit) g.model = hit; else toast(`モデル「${st.Model}」はホストに見つからないので、今のモデルのままにしました`, 4000);
+    }
+    if (num('Hires upscale')) Object.assign(g, { hr: true, hrScale: num('Hires upscale'), hrUpscaler: st['Hires upscaler'] || g.hrUpscaler, hrDenoise: num('Denoising strength') || g.hrDenoise });
+    else g.hr = false;
+    const ad = Object.keys(st).filter(k => /^ADetailer model/.test(k)).map(k => st[k]);
+    if (ad.length) Object.assign(g, { ad: true, adModels: ad });
+    save('gen', g);
+  }
+  async function warnMissingLoras(items) {
+    const names = items.filter(P.isLora).map(i => P.loraName(i.t)); if (!names.length || !S.online) return;
+    try { if (!S.loras) S.loras = (await Api.loras(false)).items; } catch (e) { return; }
+    const have = new Set(S.loras.map(l => l.name));
+    const miss = names.filter(n => !have.has(n));
+    if (miss.length) toast(`ホストに無い LoRA があります：${miss.join('、')}（Civitai で探せます）`, 6000);
+  }
+  $('#imFile').addEventListener('change', e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    if (f.size > 40e6) { toast('画像が大きすぎます（40MB まで）'); return; }
+    const fr = new FileReader();
+    fr.onload = () => inspectImage({ image: String(fr.result), name: f.name });
+    fr.readAsDataURL(f);
+  });
+  $('#imBody').addEventListener('submit', e => {
+    if (e.target.id !== 'civForm') return;
+    e.preventDefault();
+    const q = $('#civQ').value.trim(); if (!q) { searchCivitai(); return; }
+    if (!IM.queries.includes(q)) IM.queries.push(q);
+    searchCivitai();
+  });
+  $('#imBody').addEventListener('change', e => { if (e.target.id === 'civBase') { IM.onlyBase = e.target.checked; renderImage(); } });
+  $('#imBody').addEventListener('click', e => {
+    const it = e.target.closest('[data-itag]');
+    if (it) { const t = it.dataset.itag; if (IM.sel.has(t)) IM.sel.delete(t); else IM.sel.add(t); renderImage(); return; }
+    const qd = e.target.closest('[data-qdel]');
+    if (qd) { IM.queries = IM.queries.filter(q => q !== qd.dataset.qdel); renderImage(); return; }
+    const w = e.target.closest('[data-word]');
+    if (w) { const t = w.dataset.word; if (!S.pos.some(x => x.t === t)) { S.pos.push({ t, w: 1 }); renderPrompt(); } toast(`「${t}」をプロンプトに追加しました`); return; }
+    const c = e.target.closest('[data-civ]');
+    if (c) { openExternal(`https://${c.dataset.host}/models/${c.dataset.civ}`); return; }
+    const b = e.target.closest('[data-im]'); if (!b) return;
+    const k = b.dataset.im;
+    if (k === 'dl') downloadTagger();
+    else if (k === 'civ') searchCivitai();
+    else if (k === 'sel-all') { IM.tags.character.concat(IM.tags.general).forEach(([t]) => IM.sel.add(t)); renderImage(); }
+    else if (k === 'sel-none') { IM.sel.clear(); renderImage(); }
+    else if (k === 'meta-all' || k === 'meta-prompt') {
+      S.pos = P.parse(IM.meta.prompt); S.neg = P.parse(IM.meta.negative_prompt);
+      if (k === 'meta-all') { applyMetaSettings(IM.meta.settings || {}); if (S.i2i) { S.i2i = null; save('i2i', null); } }
+      renderPrompt(); warnMissingLoras(S.pos);
+      $('#dlgImage').close(); setView(mobile() && k === 'meta-all' ? 'gen' : 'tags');
+      toast(k === 'meta-all' ? '画像のプロンプトと設定を読み込みました' : '画像のプロンプトを読み込みました');
+    } else if (k === 'tags-replace' || k === 'tags-add') {
+      const order = IM.tags.character.concat(IM.tags.general).map(([t]) => t).filter(t => IM.sel.has(t));
+      if (!order.length) { toast('タグが選ばれていません'); return; }
+      const items = order.map(t => ({ t: P.canonical(t), w: 1 }));
+      if (k === 'tags-replace') {
+        // 品質タグなど、画像からは分からないタグは残す
+        const keep = S.pos.filter(i => { const c = (P.lookup(i.t) || {}).cat; return P.isLora(i) || c === 'quality' || c === 'style'; });
+        S.pos = keep.concat(items.filter(i => !keep.some(x => x.t === i.t)));
+      } else S.pos = S.pos.concat(items.filter(i => !S.pos.some(x => x.t === i.t)));
+      S.pos.forEach(i => recordRecent(i.t));
+      renderPrompt(); $('#dlgImage').close(); setView('tags');
+      toast(`${items.length} 個のタグを${k === 'tags-replace' ? '読み込みました（品質・画風のタグは残しています）' : '追加しました'}`, 4000, { label: '元に戻す', fn: undo });
+    }
+  });
+  document.addEventListener('click', e => { if (e.target.closest('[data-image-open]')) { closeSheet(); openImage(null); } });
+  $('#dlgImage').addEventListener('close', () => clearTimeout(imPoll));
+
   // ── タグ辞書 ──
   // Android 版は、ホストから受け取った新しい辞書を端末に保存して使う（アプリを入れ替えなくても辞書を更新できる）
   const idb = {
@@ -1466,6 +1685,7 @@
   $('#vDelete').addEventListener('click', deleteCurrent);
   $('#vFav').addEventListener('click', () => toggleFav(vList[vIdx]));
   $('#vI2i').addEventListener('click', () => startI2i(vList[vIdx]));
+  $('#vInspect').addEventListener('click', () => { const r = vList[vIdx]; $('#dlgView').close(); openImage({ file: r.file }); });
   $('#galFav').addEventListener('click', () => { S.galFav = !S.galFav; S.galSel = null; loadGallery(true); });
   $('#galSel').addEventListener('click', () => setGalSel(true));
   $('#galSelCancel').addEventListener('click', () => setGalSel(false));

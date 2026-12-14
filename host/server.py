@@ -31,6 +31,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import tagger
+
 try:
     from PIL import Image  # type: ignore
 except Exception:  # Pillow は任意
@@ -653,6 +655,92 @@ class Dicts:
             threading.Thread(target=self.update, daemon=True).start()
 
 
+# ─────────────────────────── Civitai ───────────────────────────
+
+CIVITAI_HOSTS = ("civitai.com", "civitai.red")
+
+
+class Civitai:
+    """Civitai の公開 API で LoRA を探す。civitai.com がだめなら civitai.red に聞く"""
+
+    def __init__(self):
+        self.cache: dict[str, tuple[float, object]] = {}
+
+    def _get(self, path: str):
+        hit = self.cache.get(path)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        err = None
+        for host in CIVITAI_HOSTS:
+            try:
+                req = urllib.request.Request(f"https://{host}{path}", headers={"User-Agent": f"{APP_NAME}/{VERSION}", "Accept": "application/json"})
+                with urllib.request.urlopen(req, timeout=25) as r:
+                    v = json.loads(r.read().decode("utf-8"))
+                self.cache[path] = (time.time(), v)
+                return v
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    return None
+                err = e
+            except Exception as e:  # noqa: BLE001
+                err = e
+        raise RuntimeError(f"Civitai に接続できませんでした（{err}）")
+
+    @staticmethod
+    def _thumb(images: list) -> tuple[str, int]:
+        imgs = [i for i in images or [] if i.get("type", "image") == "image" and i.get("url")]
+        if not imgs:
+            return "", 0
+        i = min(imgs, key=lambda x: x.get("nsfwLevel") or 0)
+        return re.sub(r"/original=true/|/width=\d+/", "/width=360/", i["url"]), int(i.get("nsfwLevel") or 0)
+
+    def _item(self, m: dict, v: dict, via: str) -> dict:
+        thumb, lvl = self._thumb(v.get("images"))
+        return {
+            "id": m.get("id") or v.get("modelId"), "name": m.get("name") or "", "version": v.get("name") or "",
+            "version_id": v.get("id"), "base": v.get("baseModel") or "", "words": (v.get("trainedWords") or [])[:16],
+            "nsfw": bool(m.get("nsfw")) or (m.get("nsfwLevel") or 0) >= 4, "thumb": thumb, "thumb_nsfw": lvl >= 4,
+            "downloads": ((m.get("stats") or {}).get("downloadCount")) or ((v.get("stats") or {}).get("downloadCount")) or 0,
+            "creator": ((m.get("creator") or {}).get("username")) or "", "via": via,
+        }
+
+    def search(self, queries: list[str], hashes: list[dict]) -> dict:
+        items, seen, errors = [], set(), []
+        # 画像の生成情報に書かれた LoRA は、ハッシュで正確に特定できる
+        for h in hashes[:10]:
+            hv = re.sub(r"[^0-9A-Fa-f]", "", str(h.get("hash") or ""))
+            if not hv:
+                continue
+            try:
+                v = self._get(f"/api/v1/model-versions/by-hash/{hv}")
+            except RuntimeError as e:
+                errors.append(str(e))
+                continue
+            if not v:
+                continue
+            m = dict(v.get("model") or {}, id=v.get("modelId"))
+            it = self._item(m, v, f"生成情報の LoRA（{h.get('name') or hv}）")
+            it["exact"] = True
+            if it["id"] not in seen:
+                seen.add(it["id"])
+                items.append(it)
+        for q in [q.strip() for q in queries if q and q.strip()][:6]:
+            path = "/api/v1/models?" + urllib.parse.urlencode({"query": q, "types": "LORA", "limit": 12, "nsfw": "true"})
+            try:
+                d = self._get(path) or {}
+            except RuntimeError as e:
+                errors.append(str(e))
+                continue
+            for m in d.get("items") or []:
+                if m.get("id") in seen or not m.get("modelVersions"):
+                    continue
+                seen.add(m["id"])
+                items.append(self._item(m, m["modelVersions"][0], q))
+        if not items and errors:
+            raise RuntimeError(errors[0])
+        return {"items": items}
+
+
 # ─────────────────────────── ネットワーク情報 ───────────────────────────
 
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
@@ -707,6 +795,8 @@ class App:
         self.library_path = data_dir() / "library.json"
         self.lib_lock = threading.Lock()
         self.dicts = Dicts()
+        self.tagger = tagger.Tagger(data_dir())
+        self.civitai = Civitai()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -763,7 +853,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_json(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 5_000_000:
+        if n > 60_000_000:
             raise ValueError("too large")
         raw = self.rfile.read(n) if n else b""
         return json.loads(raw.decode("utf-8") or "{}")
@@ -850,7 +940,7 @@ class Handler(BaseHTTPRequestHandler):
                 "models": forge.get("models", []), "samplers": forge.get("samplers", []),
                 "schedulers": forge.get("schedulers", []), "current_model": forge.get("current_model", ""),
                 "upscalers": forge.get("upscalers", []), "ad_models": forge.get("ad_models", []),
-                "features": ["queue", "hires", "adetailer", "img2img", "wildcard", "fav", "dict"],
+                "features": ["queue", "hires", "adetailer", "img2img", "wildcard", "fav", "dict", "inspect", "civitai"],
             })
         if path == "/api/loras" and method == "GET":
             return self.send_json({"items": app.forge.loras(bool(q.get("refresh")))})
@@ -885,6 +975,18 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/history/") and method == "DELETE":
             n = app.history.delete([path.rsplit("/", 1)[-1]])
             return self.send_json({"ok": True}) if n else self.error(404, "画像が見つかりません")
+        if path == "/api/tagger" and method == "GET":
+            return self.send_json(app.tagger.status())
+        if path == "/api/tagger/download" and method == "POST":
+            return self.send_json(app.tagger.download())
+        if path == "/api/image/inspect" and method == "POST":
+            return self.inspect(self.read_json())
+        if path == "/api/civitai/search" and method == "POST":
+            body = self.read_json()
+            try:
+                return self.send_json(app.civitai.search(list(body.get("queries") or []), list(body.get("hashes") or [])))
+            except RuntimeError as e:
+                return self.error(502, str(e))
         if path == "/api/dict" and method == "GET":
             return app.dicts.serve(self, (q.get("name") or ["dict"])[0], (q.get("v") or [""])[0])
         if path == "/api/dict/update" and method == "POST":
@@ -903,6 +1005,37 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(403, "この操作はホストPCでのみ行えます")
             return self.host_api(method, path)
         return self.error(404, "見つかりません")
+
+    def inspect(self, body: dict):
+        """画像から、埋め込まれた生成情報と、推定したタグを返す"""
+        app = self.app
+        if body.get("file"):
+            p = app.history.resolve(str(body["file"]))
+            if not p:
+                return self.error(404, "画像が見つかりません")
+            data = p.read_bytes()
+        elif body.get("image"):
+            try:
+                data = base64.b64decode(str(body["image"]).split(",", 1)[-1])
+            except Exception:  # noqa: BLE001
+                return self.error(400, "画像を読み取れません")
+        else:
+            return self.error(400, "画像がありません")
+        out: dict = {"meta": None, "tags": None, "tagger": app.tagger.status()}
+        raw = tagger.read_meta(data)
+        if raw:
+            out["meta"] = dict(tagger.parse_meta(raw), raw=raw)
+        if body.get("tags", True):
+            st = out["tagger"]
+            try:
+                if st["builtin"] and st["ready"]:
+                    out["tags"] = app.tagger.tag(data)
+                elif not st["builtin"]:
+                    out["tags"] = tagger.forge_tags(app.forge, data)
+            except Exception as e:  # noqa: BLE001
+                log.exception("タグを推定できませんでした")
+                out["tags_error"] = str(e)
+        return self.send_json(out)
 
     def host_api(self, method: str, path: str):
         cfg = self.app.cfg
@@ -923,6 +1056,13 @@ class Handler(BaseHTTPRequestHandler):
                 cfg.update(forge_url=u.rstrip("/"))
                 self.app.forge.clear_cache()
             return self.send_json({"ok": True, "access_key": cfg["access_key"]})
+        if path == "/api/host/open-url" and method == "POST":
+            u = str(self.read_json().get("url") or "")
+            if not re.match(r"^https://(civitai\.com|civitai\.red|huggingface\.co)/", u):
+                return self.error(400, "開けないアドレスです")
+            import webbrowser
+            webbrowser.open(u)
+            return self.send_json({"ok": True})
         if path == "/api/host/open-folder" and method == "POST":
             d = str(cfg.output_dir)
             if os.name == "nt":

@@ -65,6 +65,7 @@
         <div class="out-h"><span>Negative</span><button class="btn sm neg" data-copy="neg">コピー</button></div>
         <div class="out" id="outN"></div>
         <button class="link" id="btnImport">プロンプトを貼り付けて読み込む・まとめて登録</button>
+        <button class="link" data-image-open>画像からプロンプトを作る・LoRA を探す</button>
       </div>
     </section>
 
@@ -88,7 +89,8 @@
     <section class="gallery" data-panel="gallery" aria-label="ギャラリー">
       <div class="gal-h">
         <h2>ギャラリー</h2><span class="tok" id="galCount"></span>
-        <button class="btn sm gal-first" id="galFav" aria-pressed="false">☆ お気に入り</button>
+        <button class="btn sm gal-first" data-image-open>画像から読み取る</button>
+        <button class="btn sm" id="galFav" aria-pressed="false">☆ お気に入り</button>
         <button class="btn sm" id="galSel">選択</button>
         <button class="btn sm" id="galReload">更新</button>
       </div>
@@ -223,6 +225,22 @@
   </div>
 </dialog>
 
+<!-- 画像から作る -->
+<dialog id="dlgImage" class="dlg wide">
+  <form method="dialog" class="dlg-h"><h2>画像から作る</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <div class="dlg-b">
+    <div class="im-pick">
+      <img id="imPrev" alt="選んだ画像" hidden>
+      <div class="im-pick-b">
+        <p class="note" id="imNote">画像を選ぶと、プロンプトを読み取り、似た絵を出せる LoRA を Civitai で探します。</p>
+        <label class="btn primary" for="imFile">画像を選ぶ</label>
+        <input type="file" id="imFile" accept="image/*" hidden>
+      </div>
+    </div>
+    <div id="imBody"></div>
+  </div>
+</dialog>
+
 <!-- 生成の予約 -->
 <dialog id="dlgQueue" class="dlg small">
   <form method="dialog" class="dlg-h"><h2>生成の予約</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
@@ -249,6 +267,7 @@
       <button class="btn primary" id="vReuse">この設定を再利用</button>
       <button class="btn" id="vReuseSeed">シードも固定して再利用</button>
       <button class="btn" id="vI2i">この画像から作り直す</button>
+      <button class="btn" id="vInspect">タグ・LoRA を調べる</button>
       <button class="btn" id="vFav">☆ お気に入り</button>
       <button class="btn" id="vSave">端末に保存</button>
       <button class="btn danger" id="vDelete">削除</button>
