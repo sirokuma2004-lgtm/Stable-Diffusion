@@ -236,6 +236,16 @@ SERIES_MERGE = [(re.compile(p), parent) for p, parent in [
 COSTUME_NAME = re.compile(r"(uniform|outfit|costume|attire|garb|suit|swimsuit|armor)$")
 
 
+# 手で直したカテゴリ（tools/cat_fix.tsv：タグ TAB カテゴリ）
+CAT_FIX: dict[str, str] = {}
+_cf = Path(__file__).with_name("cat_fix.tsv")
+if _cf.exists():
+    for _ln in _cf.read_text("utf-8").splitlines():
+        if "\t" in _ln and not _ln.startswith("#"):
+            _k, _v = _ln.split("\t", 1)
+            CAT_FIX[_k.strip()] = _v.strip()
+
+
 # 同じ意味のタグを1つにまとめる（子 → 親。子は親の別名として検索に残す）
 TAG_MERGE = {
     "shining": "glowing", "shaking": "trembling", "chewing": "biting", "drawing sword": "unsheathing",
@@ -547,7 +557,9 @@ def main():
         if adult and cid in ("", "action", "pose"):
             cid = "play" if cid in ("", "action") else cid
         label, alias = japanese(names.get(name, []), first=cat in (3, 4))
-        out.append([name.replace("_", " ") if len(name) > 3 else name, count, cid or "other", label, alias, adult])
+        en = name.replace("_", " ") if len(name) > 3 else name
+        cid = CAT_FIX.get(en, cid)
+        out.append([en, count, cid or "other", label, alias, adult])
 
     # 手で付けた日本語名（OVERRIDE と tools/ja_labels.tsv）を優先する
     manual = dict(OVERRIDE)

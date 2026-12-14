@@ -1,0 +1,366 @@
+# 辞書のカテゴリを手で直す（タグ TAB カテゴリ）。自動の振り分けが外れていたもの
+photo (object)	other
+time paradox	other
+skateboarding	action
+mixed martial arts	action
+sunburst	background
+lens flare	lighting
+backlighting	lighting
+sidelighting	lighting
+underlighting	lighting
+bloom	lighting
+caustics	lighting
+chiaroscuro	lighting
+subsurface scattering	lighting
+overexposure	lighting
+scenery	background
+nature	background
+cityscape	background
+landscape	background
+above clouds	background
+picture frame	other
+forehead	face
+scissors	other
+comb	other
+hair brush	other
+hair dryer	other
+hair straightener	other
+curling iron	other
+shampoo	other
+hair rollers	other
+japari bun	other
+bread bun	other
+hot dog bun	other
+female pubic hair	body
+chest hair	body
+navel hair	body
+armpit hair	body
+arm hair	body
+leg hair	body
+pubic hair peek	body
+stray pubic hair	body
+sparse pubic hair	body
+mismatched pubic hair	body
+excessive pubic hair	body
+body hair	body
+sparse chest hair	body
+thick chest hair	body
+armpit hair peek	body
+thick arm hair	body
+thick navel hair	body
+sparse arm hair	body
+sparse navel hair	body
+sparse leg hair	body
+shaped pubic hair	body
+thick leg hair	body
+ass hair	body
+heart-shaped pubic hair	body
+alternate body hair	body
+back hair	body
+chest hair peek	body
+excessive armpit hair	body
+colored armpit hair	body
+sparse ass hair	body
+thick ass hair	body
+table	other
+lamp	other
+mirror	other
+vanity table	other
+dressing room	background
+hand mirror	other
+compact (cosmetics)	other
+nail polish bottle	other
+makeup brush	other
+lipstick tube	other
+cosmetics	other
+glasses	clothing
+eyepatch	clothing
+nail polish	body
+toenail polish	body
+long fingernails	body
+sharp toenails	body
+foot focus	composition
+portrait	composition
+eye focus	composition
+female pov	composition
+expression chart	composition
+gyaru	subject
+extra hands	body
+yoga	action
+foreshortening	composition
+convenient censoring	composition
+pointless censoring	composition
+transparent censoring	composition
+drinking glass	other
+ball	other
+drinking straw	other
+railing	other
+drawstring	clothing
+beachball	other
+rigging	other
+string	other
+sliding doors	background
+baseball bat	other
+shopping bag	other
+trading card	other
+spring onion	other
+fishing rod	other
+frying pan	other
+pudding	other
+shell casing	other
+string of flags	other
+cooking pot	other
+drawing tablet	other
+steering wheel	other
+vending machine	other
+racket	other
+watering can	other
+magnifying glass	other
+gatling gun	other
+tennis racket	other
+weighing scale	other
+dowsing rod	other
+mixing bowl	other
+cutting board	other
+rolling suitcase	other
+folding chair	other
+washing machine	other
+dumpling	other
+tennis ball	other
+hanging plant	other
+wading pool	other
+gaming chair	other
+vaulting horse	other
+hoop	other
+rising sun flag	other
+golf club	other
+hanging light	other
+fishing line	other
+christmas stocking	other
+shopping cart	other
+booth seating	other
+sewing needle	other
+food packaging	other
+cleaning rag	other
+tile ceiling	background
+ceiling	background
+hanging scroll	other
+awning	background
+table tennis paddle	other
+mailbox (incoming mail)	other
+keyring	other
+cue stick	other
+shopping basket	other
+folding fan	other
+smoking pipe	other
+soccer ball	other
+king (chess)	other
+ace (playing card)	other
+joker (playing card)	other
+coin on string	other
+painting (object)	other
+drawing (object)	other
+child's drawing	other
+warning sign	other
+tactile paving	background
+content rating	other
+lightning bolt symbol	other
+winding key	other
+speaking tube headset	clothing
+load bearing equipment	clothing
+o-ring top	clothing
+o-ring bottom	clothing
+o-ring thigh strap	clothing
+heart o-ring	clothing
+o-ring harness	clothing
+soccer uniform	clothing
+evening gown	clothing
+matching outfits	clothing
+wrestling outfit	clothing
+jersey	clothing
+tennis uniform	clothing
+basketball uniform	clothing
+baseball uniform	clothing
+baseball jersey	clothing
+torn bodystocking	clothing
+sling bikini top	clothing
+c-string	clothing
+living clothes	clothing
+holographic clothing	clothing
+high-visibility clothing	clothing
+gun sling	clothing
+little red riding hood (grimm) (cosplay)	clothing
+thumb ring	clothing
+middle ring	clothing
+tail ring	clothing
+horn ring	clothing
+captive bead ring	clothing
+z-ring	clothing
+wing brooch	clothing
+lightning bolt print	clothing
+wing hair ornament	hair
+lightning bolt hair ornament	hair
+ring hair ornament	hair
+ring hair extensions	hair
+marking on cheek	face
+missing tooth	face
+pleading face emoji	face
+winking (animated)	face
+snowing	background
+falling petals	background
+falling leaves	background
+falling feathers	background
+shooting star	background
+spring (season)	background
+flying paper	background
+sparkling aura	atmosphere
+loving aura	atmosphere
+octoling	other
+tiefling	subject
+inkling (language)	other
+tacet mark (wuthering waves)	other
+training corps (emblem)	other
+menacing (jojo)	other
+one-hour drawing challenge	other
+multiple drawing challenge	other
+duckling	other
+missing limb	body
+covering one breast	body
+covering chest	body
+humping	play
+dry humping	play
+grinding	play
+pectoral docking	play
+sexual coaching	play
+gaping	play
+flashing	play
+feet	body
+muscular	body
+muscular female	body
+curvy	body
+plump	body
+skinny	body
+scar	body
+burn scar	body
+piercing	body
+giant	subject
+giantess	subject
+latex	clothing
+big belly	body
+topless	body
+empty eyes	face
+naughty face	face
+bent over	pose
+legs up	pose
+wide spread legs	pose
+knees to chest	pose
+peeking	action
+smelling	action
+tally	other
+pussy cutout	clothing
+umbrella	other
+hand fan	other
+cane	other
+pencil case	other
+handkerchief	other
+sticker	other
+oven mitts	clothing
+charm (object)	other
+arms around neck	pose
+drawing bow	action
+neckwear grab	action
+thighhighs pull	body
+pinching sleeves	pose
+hat tip	pose
+hands in opposite sleeves	pose
+patterned background	background
+string of fate	other
+material growth	other
+body horror	other
+mechanical hands	body
+hand tattoo	body
+handprint	other
+penis in panties	play
+swimsuit	clothing
+bikini	clothing
+pantyhose	clothing
+socks	clothing
+earrings	clothing
+sandals	clothing
+headphones	clothing
+puffy sleeves	clothing
+sleeveless	clothing
+sleeveless shirt	clothing
+sleeveless dress	clothing
+sleeveless jacket	clothing
+sleeveless sweater	clothing
+sleeveless coat	clothing
+off shoulder	clothing
+off-shoulder dress	clothing
+off-shoulder sweater	clothing
+off-shoulder bikini	clothing
+off-shoulder jacket	clothing
+off-shoulder one-piece swimsuit	clothing
+strapless	clothing
+strapless leotard	clothing
+strapless dress	clothing
+strapless bikini	clothing
+strapless shirt	clothing
+strapless bra	clothing
+strapless one-piece swimsuit	clothing
+open jacket	clothing
+open shirt	clothing
+open coat	clothing
+open vest	clothing
+open hoodie	clothing
+open kimono	clothing
+open robe	clothing
+open shorts	clothing
+open skirt	clothing
+open pants	clothing
+open bra	clothing
+wing collar	clothing
+tube top	clothing
+underbust	clothing
+sarashi	clothing
+shoulder bag	other
+toe ring	clothing
+strappy heels	clothing
+winged footwear	clothing
+bridal legwear	clothing
+ear protection	clothing
+shelf bra	clothing
+belt bra	clothing
+see-through clothes	clothing
+backless outfit	clothing
+shoulder cutout	clothing
+back cutout	clothing
+side cutout	clothing
+underboob cutout	clothing
+thigh cutout	clothing
+cutout above navel	clothing
+crotch cutout	clothing
+arm cutout	clothing
+center opening	clothing
+side slit	clothing
+hip vent	clothing
+single-shoulder shirt	clothing
+single-shoulder dress	clothing
+low-cut armhole	clothing
+sideless outfit	clothing
+frontless outfit	clothing
+fake animal ears	clothing
+fake wings	clothing
+perspective	composition
+ass focus	composition
+piggyback	pose
+weapon over shoulder	pose
+sword over shoulder	pose
+heart (organ)	other
+intestines	other
+nude modeling	other
+hand on another's shoulder	pose
+arm on another's shoulder	pose
+hand on own shoulder	pose
+hand on own ass	pose
+hand on own ear	pose
