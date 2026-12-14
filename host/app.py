@@ -57,6 +57,7 @@ def main():
             webbrowser.open(url)
         return
 
+    app.dicts.auto_update()
     try:
         srv = server.make_server(app)
     except OSError as e:

@@ -14,6 +14,8 @@ import json
 import logging
 import os
 import queue
+import random
+import re
 import secrets
 import socket
 import subprocess
@@ -35,7 +37,7 @@ except Exception:  # Pillow は任意
     Image = None
 
 APP_NAME = "PromptAtelier"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 log = logging.getLogger("atelier")
 
 
@@ -162,10 +164,32 @@ class Forge:
                 out["schedulers"] = self.cached("schedulers", lambda: [s.get("label") or s["name"] for s in self.call("/sdapi/v1/schedulers")])
             except ForgeError:
                 out["schedulers"] = []
+            out["upscalers"] = self.cached("upscalers", self._upscalers, ttl=300)
+            out["ad_models"] = self.cached("ad_models", self._ad_models, ttl=300)
             out["ok"] = True
         except ForgeError as e:
             out["error"] = str(e)
         return out
+
+    def _upscalers(self) -> list:
+        """Hires.fix で使える拡大方法（Latent 系と、ESRGAN などの拡大モデル）"""
+        names: list[str] = []
+        try:
+            names += [m["name"] for m in self.call("/sdapi/v1/latent-upscale-modes") or [] if m.get("name")]
+        except ForgeError:
+            names += ["Latent"]
+        try:
+            names += [m["name"] for m in self.call("/sdapi/v1/upscalers") or [] if m.get("name") and m["name"] != "None"]
+        except ForgeError:
+            pass
+        return list(dict.fromkeys(names))
+
+    def _ad_models(self) -> list:
+        """ADetailer が入っていれば、その検出モデルの一覧。無ければ空"""
+        try:
+            return list((self.call("/adetailer/v1/ad_model") or {}).get("ad_model") or [])
+        except ForgeError:
+            return []
 
     def loras(self, refresh=False) -> list:
         if refresh:
@@ -208,11 +232,28 @@ class History:
                     pass
         return out
 
-    def list(self, offset: int, limit: int) -> tuple[list[dict], int]:
+    def list(self, offset: int, limit: int, fav: bool = False) -> tuple[list[dict], int]:
         with self.lock:
-            items = [r for r in self._read() if (self.cfg.output_dir / r["file"]).exists()]
+            items = [r for r in self._read() if (self.cfg.output_dir / r["file"]).exists() and (not fav or r.get("fav"))]
         items.reverse()
         return items[offset:offset + limit], len(items)
+
+    def _write(self, items: list[dict]):
+        tmp = self.index.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in items), "utf-8")
+        tmp.replace(self.index)
+
+    def set_fav(self, rid: str, fav: bool) -> bool:
+        with self.lock:
+            items = self._read()
+            hit = False
+            for r in items:
+                if r.get("id") == rid:
+                    r["fav"] = bool(fav)
+                    hit = True
+            if hit:
+                self._write(items)
+            return hit
 
     def add(self, png: bytes, rec: dict) -> dict:
         now = datetime.now()
@@ -226,23 +267,22 @@ class History:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return rec
 
-    def delete(self, rid: str) -> bool:
+    def delete(self, ids: list[str]) -> int:
+        """画像と履歴をまとめて消す。消した枚数を返す"""
+        want = set(ids)
         with self.lock:
             items = self._read()
-            keep = [r for r in items if r.get("id") != rid]
-            if len(keep) == len(items):
-                return False
+            keep = [r for r in items if r.get("id") not in want]
             for r in items:
-                if r.get("id") == rid:
-                    for p in (self.cfg.output_dir / r["file"], self.thumbs / f"{rid}.jpg"):
+                if r.get("id") in want:
+                    for p in (self.cfg.output_dir / r["file"], self.thumbs / f"{r['id']}.jpg"):
                         try:
                             p.unlink()
                         except FileNotFoundError:
                             pass
-            tmp = self.index.with_suffix(".tmp")
-            tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep), "utf-8")
-            tmp.replace(self.index)
-            return True
+            if len(keep) != len(items):
+                self._write(keep)
+            return len(items) - len(keep)
 
     def resolve(self, rel: str) -> Path | None:
         root = self.cfg.output_dir.resolve()
@@ -270,8 +310,18 @@ class History:
 
 # ─────────────────────────── 生成ジョブ ───────────────────────────
 
+WILD = re.compile(r"\{([^{}]*\|[^{}]*)\}")
+
+
+def expand_wild(s: str, rng: random.Random) -> str:
+    """{a|b|c} を、どれか1つにする（ランダム枠）"""
+    return WILD.sub(lambda m: rng.choice([x.strip() for x in m.group(1).split("|")]), s or "")
+
+
 class Jobs:
     """Forge は1件ずつしか生成できないので、ここで順番に処理する。"""
+
+    FINISHED = ("done", "error", "interrupted")
 
     def __init__(self, forge: Forge, history: History):
         self.forge = forge
@@ -285,8 +335,10 @@ class Jobs:
 
     def submit(self, params: dict) -> str:
         jid = uuid.uuid4().hex[:12]
+        count = max(1, min(16, int(params.get("batch_size", 1))))
         with self.lock:
-            self.jobs[jid] = {"id": jid, "state": "queued", "params": params, "results": [], "error": None, "created": time.time()}
+            self.jobs[jid] = {"id": jid, "state": "queued", "params": params, "results": [], "error": None,
+                              "created": time.time(), "count": count, "sub": None}
             self.order.append(jid)
             self._gc()
         self.q.put(jid)
@@ -296,47 +348,88 @@ class Jobs:
         cutoff = time.time() - 3600
         for jid in list(self.order):
             j = self.jobs[jid]
-            if j["state"] in ("done", "error", "interrupted") and j["created"] < cutoff:
+            if j["state"] in self.FINISHED and j["created"] < cutoff:
                 self.order.remove(jid)
                 del self.jobs[jid]
+
+    def _summary(self, j: dict) -> dict:
+        p = j["params"]
+        out = {k: j[k] for k in ("id", "state", "results", "error", "count", "created")}
+        out["prompt"] = (p.get("prompt") or "")[:160]
+        out["i2i"] = bool(p.get("init_file"))
+        if j["state"] == "queued":
+            out["queue_pos"] = sum(1 for o in self.order if self.jobs[o]["state"] in ("queued", "running")
+                                   and self.order.index(o) < self.order.index(j["id"]))
+        return out
 
     def get(self, jid: str) -> dict | None:
         with self.lock:
             j = self.jobs.get(jid)
             if not j:
                 return None
-            out = {k: j[k] for k in ("id", "state", "results", "error")}
-            if j["state"] == "queued":
-                out["queue_pos"] = sum(1 for o in self.order if self.jobs[o]["state"] in ("queued", "running") and o != jid
-                                       and self.order.index(o) < self.order.index(jid))
+            out = self._summary(j)
+            sub = j.get("sub")
         if out["state"] == "running":
-            out.update(self._progress())
+            out.update(self._progress(sub))
         return out
 
-    def _progress(self) -> dict:
+    def list(self) -> list[dict]:
+        """待っている・生成中のジョブと、10分以内に終わったジョブ"""
+        cutoff = time.time() - 600
+        with self.lock:
+            items = [self._summary(self.jobs[o]) for o in self.order
+                     if self.jobs[o]["state"] not in self.FINISHED or self.jobs[o].get("ended", 0) > cutoff]
+            running = next((self.jobs[o] for o in self.order if self.jobs[o]["state"] == "running"), None)
+            sub = running.get("sub") if running else None
+        for it in items:
+            if it["state"] == "running":
+                it.update(self._progress(sub))
+        return items
+
+    def _progress(self, sub=None) -> dict:
         t, v = self._progress_cache
-        if v is not None and time.time() - t < 0.6:
-            return v
-        try:
-            p = self.forge.call("/sdapi/v1/progress?skip_current_image=false", timeout=5) or {}
-        except ForgeError:
-            return {"progress": 0}
-        st = p.get("state") or {}
-        v = {"progress": p.get("progress") or 0, "eta": p.get("eta_relative") or 0}
+        if v is None or time.time() - t >= 0.6:
+            try:
+                p = self.forge.call("/sdapi/v1/progress?skip_current_image=false", timeout=5) or {}
+            except ForgeError:
+                return {"progress": 0}
+            st = p.get("state") or {}
+            v = {"progress": p.get("progress") or 0, "eta": p.get("eta_relative") or 0, "_st": st}
+            if p.get("current_image"):
+                v["preview"] = "data:image/png;base64," + p["current_image"]
+            self._progress_cache = (time.time(), v)
+        v = dict(v)
+        st = v.pop("_st", {})
         if st.get("sampling_steps"):
             v["step_text"] = f"{st.get('sampling_step', 0)}/{st['sampling_steps']} ステップ"
-            if (st.get("job_count") or 0) > 1:
+            if sub:
+                i, n = sub
+                v["step_text"] += f"・{i + 1}/{n} 枚目"
+                v["progress"] = (i + (v.get("progress") or 0)) / n
+            elif (st.get("job_count") or 0) > 1:
                 v["step_text"] += f"・{(st.get('job_no') or 0) + 1}/{st['job_count']} 枚目"
-        if p.get("current_image"):
-            v["preview"] = "data:image/png;base64," + p["current_image"]
-        self._progress_cache = (time.time(), v)
         return v
 
-    def interrupt(self):
+    def cancel(self, jid: str) -> bool:
+        """待っているジョブは取り消し、生成中なら中断する"""
+        with self.lock:
+            j = self.jobs.get(jid)
+            if not j or j["state"] in self.FINISHED:
+                return False
+            if j["state"] == "queued":
+                j["state"] = "interrupted"
+                j["ended"] = time.time()
+                return True
+            j["interrupt"] = True
+        self.forge.call("/sdapi/v1/interrupt", {}, timeout=10)
+        return True
+
+    def interrupt(self, all_jobs: bool = False):
         with self.lock:
             for j in self.jobs.values():
-                if j["state"] == "queued":
+                if j["state"] == "queued" and all_jobs:
                     j["state"] = "interrupted"
+                    j["ended"] = time.time()
                 if j["state"] == "running":
                     j["interrupt"] = True
         self.forge.call("/sdapi/v1/interrupt", {}, timeout=10)
@@ -358,14 +451,12 @@ class Jobs:
                 with self.lock:
                     j["state"] = "error"
                     j["error"] = str(e)
+            with self.lock:
+                j["ended"] = time.time()
+                j["sub"] = None
 
-    def _run(self, j: dict):
-        p = j["params"]
-        model = p.get("model") or ""
-        if model:
-            cur = (self.forge.call("/sdapi/v1/options", timeout=10) or {}).get("sd_model_checkpoint")
-            if cur != model:
-                self.forge.call("/sdapi/v1/options", {"sd_model_checkpoint": model}, timeout=600)
+    def _payload(self, p: dict) -> tuple[str, dict]:
+        """Forge に送る内容。画像からの再生成なら img2img、そうでなければ txt2img"""
         payload = {
             "prompt": p.get("prompt", ""),
             "negative_prompt": p.get("negative_prompt", ""),
@@ -376,34 +467,190 @@ class Jobs:
             "sampler_name": p.get("sampler_name") or "Euler a",
             "seed": int(p.get("seed", -1)),
             "batch_size": 1,
-            "n_iter": max(1, min(16, int(p.get("batch_size", 1)))),
+            "n_iter": 1,
             "send_images": True,
             "save_images": False,
         }
         if p.get("scheduler"):
             payload["scheduler"] = p["scheduler"]
-        res = self.forge.call("/sdapi/v1/txt2img", payload, timeout=3600) or {}
+        ad = [m for m in (p.get("ad_models") or []) if isinstance(m, str) and m]
+        if ad:
+            payload["alwayson_scripts"] = {"ADetailer": {"args": [True, False] + [{"ad_model": m} for m in ad]}}
+        if p.get("init_file"):
+            src = self.history.resolve(str(p["init_file"]))
+            if not src:
+                raise ValueError("元の画像が見つかりません（削除された可能性があります）")
+            payload["init_images"] = [base64.b64encode(src.read_bytes()).decode("ascii")]
+            payload["denoising_strength"] = max(0.05, min(1.0, float(p.get("denoise", 0.5))))
+            return "/sdapi/v1/img2img", payload
+        if p.get("hr"):
+            payload.update({
+                "enable_hr": True,
+                "hr_scale": max(1.0, min(4.0, float(p.get("hr_scale", 1.5)))),
+                "hr_upscaler": p.get("hr_upscaler") or "Latent",
+                "denoising_strength": max(0.0, min(1.0, float(p.get("hr_denoise", 0.4)))),
+                "hr_second_pass_steps": max(0, int(p.get("hr_steps", 0))),
+                "hr_additional_modules": ["Use same choices"],
+            })
+        return "/sdapi/v1/txt2img", payload
+
+    def _run(self, j: dict):
+        p = j["params"]
+        model = p.get("model") or ""
+        if model:
+            cur = (self.forge.call("/sdapi/v1/options", timeout=10) or {}).get("sd_model_checkpoint")
+            if cur != model:
+                self.forge.call("/sdapi/v1/options", {"sd_model_checkpoint": model}, timeout=600)
+        path, base = self._payload(p)
+        count = j["count"]
+        wild = bool(WILD.search(base["prompt"]) or WILD.search(base["negative_prompt"]))
+        rng = random.Random()
+        # ランダム枠があるときは1枚ずつ選び直す。無ければまとめて生成する
+        rounds = count if wild else 1
+        for i in range(rounds):
+            if j.get("interrupt"):
+                break
+            payload = dict(base)
+            if wild:
+                payload["prompt"] = expand_wild(base["prompt"], rng)
+                payload["negative_prompt"] = expand_wild(base["negative_prompt"], rng)
+                if base["seed"] >= 0:
+                    payload["seed"] = base["seed"] + i
+                with self.lock:
+                    j["sub"] = (i, count)
+            else:
+                payload["n_iter"] = count
+            res = self.forge.call(path, payload, timeout=3600) or {}
+            try:
+                info = json.loads(res.get("info") or "{}")
+            except json.JSONDecodeError:
+                info = {}
+            seeds = info.get("all_seeds") or []
+            images = res.get("images") or []
+            n = 1 if wild else count
+            for k, b64 in enumerate(images[:n]):
+                png = base64.b64decode(b64.split(",", 1)[-1])
+                w, h = payload["width"], payload["height"]
+                if payload.get("enable_hr"):
+                    w, h = round(w * payload["hr_scale"] / 8) * 8, round(h * payload["hr_scale"] / 8) * 8
+                rec = {
+                    "prompt": payload["prompt"], "negative_prompt": payload["negative_prompt"],
+                    "width": w, "height": h, "steps": payload["steps"],
+                    "cfg_scale": payload["cfg_scale"], "sampler_name": payload["sampler_name"],
+                    "scheduler": payload.get("scheduler", ""), "model": model or info.get("sd_model_name") or "",
+                    "seed": seeds[k] if k < len(seeds) else info.get("seed"),
+                    "items": p.get("items"),
+                }
+                if payload.get("enable_hr"):
+                    rec["hr"] = {"scale": payload["hr_scale"], "upscaler": payload["hr_upscaler"], "denoise": payload["denoising_strength"],
+                                 "base": [payload["width"], payload["height"]]}
+                if p.get("ad_models"):
+                    rec["ad"] = p["ad_models"]
+                if p.get("init_file"):
+                    rec["i2i"] = {"from": p["init_file"], "denoise": payload["denoising_strength"]}
+                if wild:
+                    rec["template"] = base["prompt"]
+                r = self.history.add(png, rec)
+                with self.lock:
+                    j["results"].append(r)
+
+
+# ─────────────────────────── タグ辞書の配信 ───────────────────────────
+
+DICT_URL = "https://github.com/sirokuma2004-lgtm/Stable-Diffusion/releases/latest/download/{name}.json"
+DICT_NAMES = ("dict", "related")
+
+
+class Dicts:
+    """タグ辞書（dict.json・related.json）を配る。
+
+    アプリに同梱した辞書に加えて、GitHub の最新リリースから新しい辞書を取り込める。
+    取り込んだ辞書は、同梱の辞書が変わる（アプリを入れ替える）まで優先する。
+    """
+
+    def __init__(self):
+        self.dir = data_dir() / "dict"
+        self.dir.mkdir(exist_ok=True)
+        self.lock = threading.Lock()
+        self.last_check = 0.0
+
+    @staticmethod
+    def _hash(b: bytes) -> str:
+        import hashlib
+        return hashlib.sha1(b).hexdigest()[:12]
+
+    def _meta(self) -> dict:
         try:
-            info = json.loads(res.get("info") or "{}")
-        except json.JSONDecodeError:
-            info = {}
-        seeds = info.get("all_seeds") or []
-        images = res.get("images") or []
-        count = payload["n_iter"]
-        results = []
-        for i, b64 in enumerate(images[:count]):
-            png = base64.b64decode(b64.split(",", 1)[-1])
-            rec = {
-                "prompt": payload["prompt"], "negative_prompt": payload["negative_prompt"],
-                "width": payload["width"], "height": payload["height"], "steps": payload["steps"],
-                "cfg_scale": payload["cfg_scale"], "sampler_name": payload["sampler_name"],
-                "scheduler": payload.get("scheduler", ""), "model": model or info.get("sd_model_name") or "",
-                "seed": seeds[i] if i < len(seeds) else info.get("seed"),
-                "items": p.get("items"),
-            }
-            results.append(self.history.add(png, rec))
+            return json.loads((self.dir / "meta.json").read_text("utf-8"))
+        except Exception:
+            return {}
+
+    def bundled(self, name: str) -> Path:
+        return web_dir() / "data" / f"{name}.json"
+
+    def path(self, name: str) -> Path | None:
+        """いま使う辞書のファイル"""
+        b = self.bundled(name)
+        d = self.dir / f"{name}.json"
+        m = self._meta().get(name) or {}
+        if d.exists() and b.exists() and m.get("bundled") == self._hash(b.read_bytes()):
+            return d
+        if d.exists() and not b.exists():
+            return d
+        return b if b.exists() else None
+
+    def version(self, name: str) -> str:
+        p = self.path(name)
+        return self._hash(p.read_bytes()) if p else ""
+
+    def serve(self, h, name: str, have: str):
+        if name not in DICT_NAMES:
+            return h.error(404, "見つかりません")
+        p = self.path(name)
+        if not p:
+            return h.error(404, "辞書がありません")
+        raw = p.read_bytes()
+        v = self._hash(raw)
+        body = json.dumps({"v": v, "same": True}).encode() if have == v else b'{"v":"' + v.encode() + b'","data":' + raw + b"}"
+        h.send_response(200)
+        h.cors()
+        h.send_header("Content-Type", "application/json")
+        h.send_header("Content-Length", str(len(body)))
+        h.send_header("Cache-Control", "no-cache")
+        h.end_headers()
+        h.wfile.write(body)
+
+    def update(self) -> dict:
+        """GitHub の最新リリースから辞書を取り込む"""
         with self.lock:
-            j["results"] = results
+            self.last_check = time.time()
+            meta = self._meta()
+            changed = []
+            for name in DICT_NAMES:
+                try:
+                    req = urllib.request.Request(DICT_URL.format(name=name), headers={"User-Agent": f"{APP_NAME}/{VERSION}"})
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        raw = r.read()
+                    json.loads(raw.decode("utf-8"))
+                except Exception as e:  # noqa: BLE001
+                    log.warning("辞書 %s を取得できませんでした: %s", name, e)
+                    if name == "dict":
+                        return {"ok": False, "error": "辞書を取得できませんでした（インターネット接続を確認してください）"}
+                    continue
+                before = self.version(name)
+                (self.dir / f"{name}.json").write_bytes(raw)
+                b = self.bundled(name)
+                meta[name] = {"bundled": self._hash(b.read_bytes()) if b.exists() else "", "at": int(time.time())}
+                (self.dir / "meta.json").write_text(json.dumps(meta), "utf-8")
+                if self.version(name) != before:
+                    changed.append(name)
+            return {"ok": True, "changed": changed, "version": self.version("dict")}
+
+    def auto_update(self):
+        """起動時に1日1回、裏で新しい辞書を確認する"""
+        at = (self._meta().get("dict") or {}).get("at", 0)
+        if time.time() - at > 86400:
+            threading.Thread(target=self.update, daemon=True).start()
 
 
 # ─────────────────────────── ネットワーク情報 ───────────────────────────
@@ -459,6 +706,7 @@ class App:
         self.jobs = Jobs(self.forge, self.history)
         self.library_path = data_dir() / "library.json"
         self.lib_lock = threading.Lock()
+        self.dicts = Dicts()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -567,6 +815,10 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def serve_static(self, path: str):
+        name = path.strip("/")
+        if name in ("data/dict.json", "data/related.json"):
+            p = self.app.dicts.path(name[5:-5])
+            return self.send_file(p) if p else self.error(404, "見つかりません")
         root = web_dir().resolve()
         rel = path.lstrip("/") or "index.html"
         p = (root / rel).resolve()
@@ -597,6 +849,8 @@ class Handler(BaseHTTPRequestHandler):
                 "forge": {"ok": forge["ok"], "url": forge["url"], "error": forge["error"]},
                 "models": forge.get("models", []), "samplers": forge.get("samplers", []),
                 "schedulers": forge.get("schedulers", []), "current_model": forge.get("current_model", ""),
+                "upscalers": forge.get("upscalers", []), "ad_models": forge.get("ad_models", []),
+                "features": ["queue", "hires", "adetailer", "img2img", "wildcard", "fav", "dict"],
             })
         if path == "/api/loras" and method == "GET":
             return self.send_json({"items": app.forge.loras(bool(q.get("refresh")))})
@@ -605,20 +859,36 @@ class Handler(BaseHTTPRequestHandler):
             if not str(body.get("prompt", "")).strip():
                 return self.error(400, "プロンプトが空です")
             return self.send_json({"job_id": app.jobs.submit(body)})
+        if path == "/api/jobs" and method == "GET":
+            return self.send_json({"items": app.jobs.list()})
         if path.startswith("/api/jobs/") and method == "GET":
             j = app.jobs.get(path.rsplit("/", 1)[-1])
             return self.send_json(j) if j else self.error(404, "ジョブが見つかりません")
+        if path.startswith("/api/jobs/") and method == "DELETE":
+            ok = app.jobs.cancel(path.rsplit("/", 1)[-1])
+            return self.send_json({"ok": True}) if ok else self.error(404, "取り消せるジョブがありません")
         if path == "/api/interrupt" and method == "POST":
-            app.jobs.interrupt()
+            body = self.read_json()
+            app.jobs.interrupt(bool(body.get("all")))
             return self.send_json({"ok": True})
         if path == "/api/history" and method == "GET":
             offset = max(0, int((q.get("offset") or ["0"])[0]))
             limit = max(1, min(200, int((q.get("limit") or ["60"])[0])))
-            items, total = app.history.list(offset, limit)
+            items, total = app.history.list(offset, limit, bool(q.get("fav")))
             return self.send_json({"items": items, "total": total})
-        if path.startswith("/api/history/") and method == "DELETE":
-            ok = app.history.delete(path.rsplit("/", 1)[-1])
+        if path == "/api/history/delete" and method == "POST":
+            ids = [str(x) for x in (self.read_json().get("ids") or [])][:1000]
+            return self.send_json({"ok": True, "deleted": app.history.delete(ids)})
+        if path.startswith("/api/history/") and path.endswith("/fav") and method == "POST":
+            ok = app.history.set_fav(path.split("/")[3], bool(self.read_json().get("fav")))
             return self.send_json({"ok": True}) if ok else self.error(404, "画像が見つかりません")
+        if path.startswith("/api/history/") and method == "DELETE":
+            n = app.history.delete([path.rsplit("/", 1)[-1]])
+            return self.send_json({"ok": True}) if n else self.error(404, "画像が見つかりません")
+        if path == "/api/dict" and method == "GET":
+            return app.dicts.serve(self, (q.get("name") or ["dict"])[0], (q.get("v") or [""])[0])
+        if path == "/api/dict/update" and method == "POST":
+            return self.send_json(app.dicts.update())
         if path == "/api/library":
             with app.lib_lock:
                 if method == "GET":

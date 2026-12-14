@@ -14,7 +14,10 @@
   }
   function save(key, v) { try { localStorage.setItem('pa.' + key, JSON.stringify(v)); } catch (e) { /* 無視 */ } }
 
-  const GEN_DEFAULT = { model: '', aspect: '2:3', base: 'auto', w: 512, h: 768, steps: 25, cfg: 7, sampler: 'Euler a', scheduler: 'Automatic', seed: -1, batch: 1 };
+  const GEN_DEFAULT = { model: '', aspect: '2:3', base: 'auto', w: 512, h: 768, steps: 25, cfg: 7, sampler: 'Euler a', scheduler: 'Automatic', seed: -1, batch: 1,
+    hr: false, hrScale: 1.5, hrDenoise: 0.4, hrUpscaler: '', hrSteps: 0, ad: false, adModels: [] };
+  const HR_SCALES = [1.25, 1.5, 1.75, 2];
+  const FINISHED = ['done', 'error', 'interrupted'];
   const ASPECTS = ['1:1', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9'];
   const SIZE_TABLE = {
     512: { '1:1': [512, 512], '3:4': [576, 768], '2:3': [512, 768], '9:16': [432, 768], '4:3': [768, 576], '3:2': [768, 512], '16:9': [768, 432] },
@@ -34,17 +37,48 @@
     recent: load('recent', []),
     edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {}, tr: null,
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
-    job: load('job', null), lastResults: [],
-    gal: [], galTotal: 0, galLoaded: false,
+    jobs: load('jobs', []), queue: [], lastResults: [], i2i: load('i2i', null),
+    gal: [], galTotal: 0, galLoaded: false, galFav: false, galSel: null,
+    dictV: '', relatedV: '',
   };
   if (!S.pos) { const p = DATA.presets[0]; S.pos = p.pos.map(t => ({ t, w: 1 })); S.neg = p.neg.map(t => ({ t, w: 1 })); }
   if (!S.neg) S.neg = [];
+  if (!Array.isArray(S.jobs)) S.jobs = [];
+  if (!Array.isArray(S.gen.adModels)) S.gen.adModels = [];
   if (!Array.isArray(S.lib.cats)) S.lib.cats = [];
   if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
   P.setHidden(S.lib.hidden);
   let CATS = P.setCustomCats(S.lib.cats);
 
   function persistPrompt() { save('pos', S.pos); save('neg', S.neg); }
+
+  // ── 元に戻す・やり直す ──
+  // 続けざまの変更（強さのスライダーなど）は1回分にまとめる
+  const snap = () => JSON.stringify([S.pos, S.neg]);
+  const undoS = [];
+  let redoS = [], lastSnap = null, lastPush = 0, coalesce = false;
+  function trackUndo() {
+    const s = snap(), merge = coalesce;
+    coalesce = false;
+    if (lastSnap === null || s === lastSnap) { lastSnap = s; return; }
+    const now = Date.now();
+    if (!(merge && now - lastPush < 1000 && undoS.length)) { undoS.push(lastSnap); if (undoS.length > 100) undoS.shift(); }
+    lastPush = merge ? now : 0; redoS = []; lastSnap = s;
+  }
+  function resetUndo() { undoS.length = 0; redoS = []; lastSnap = snap(); syncUndo(); }
+  function syncUndo() {
+    $$('[data-undo]').forEach(b => { b.disabled = !undoS.length; });
+    $$('[data-redo]').forEach(b => { b.disabled = !redoS.length; });
+  }
+  function restoreSnap(s) { [S.pos, S.neg] = JSON.parse(s); lastSnap = s; lastPush = 0; renderPrompt(); renderLoraItems(); }
+  function undo() {
+    if (!undoS.length) { toast('戻せる操作がありません'); return; }
+    redoS.push(snap()); restoreSnap(undoS.pop());
+  }
+  function redo() {
+    if (!redoS.length) return;
+    undoS.push(snap()); restoreSnap(redoS.pop());
+  }
 
   // ── トースト ──
   let toastTimer;
@@ -88,7 +122,7 @@
     S.edit = !!on;
     $('#editToggle').setAttribute('aria-pressed', String(S.edit));
     $('.palette').classList.toggle('editing', S.edit);
-    renderHint();
+    renderHint(); renderRelated();
   }
 
   // ── マイタグ・カテゴリ ──
@@ -266,20 +300,21 @@
   }
 
   // ── 選択中のタグ ──
-  function chipHtml(it, type) {
-    const lora = P.isLora(it);
-    const ja = lora ? '' : P.jaLabel(it.t);
-    const label = lora ? P.loraName(it.t) : ja || it.t;
+  const groupLabel = t => P.groupOpts(t).map(x => P.jaLabel(x) || x).join(' / ');
+  function chipHtml(it, type, drag) {
+    const lora = P.isLora(it), grp = P.isGroup(it);
+    const ja = lora || grp ? '' : P.jaLabel(it.t);
+    const label = lora ? P.loraName(it.t) : grp ? groupLabel(it.t) : ja || it.t;
     const w = P.round(it.w) === 1 ? '' : P.fmtW(it.w);
     const sub = ja && S.prefs.en ? `<span class="e">${esc(it.t)}</span>` : '';
-    return `<button class="chip ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''}" data-t="${esc(it.t)}" data-type="${type}" title="${esc(lora ? 'LoRA ' + label : it.t)}"><span class="t">${esc(label)}</span>${sub}${w ? `<span class="w">${w}</span>` : ''}</button>`;
+    return `<button class="chip ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''} ${grp ? 'grp' : ''}" data-t="${esc(it.t)}" data-type="${type}"${drag ? ' draggable="true"' : ''} title="${esc(lora ? 'LoRA ' + label : grp ? 'ランダム枠：' + it.t : it.t)}">${grp ? '<span class="dice" aria-label="ランダム枠">🎲</span>' : ''}<span class="t">${esc(label)}</span>${sub}${w ? `<span class="w">${w}</span>` : ''}</button>`;
   }
   const buildPos = () => P.build(S.pos, S.opt);
   const buildNeg = () => P.build(S.neg, Object.assign({}, S.opt, { brk: false }));
   function renderChips() {
     const pos = P.ordered(S.pos, S.opt.sort), neg = P.ordered(S.neg, S.opt.sort);
-    $('#chipsP').innerHTML = pos.length ? pos.map(i => chipHtml(i, 'pos')).join('') : '<span class="empty">タグを押すと、ここに並びます</span>';
-    $('#chipsN').innerHTML = neg.length ? neg.map(i => chipHtml(i, 'neg')).join('') : '<span class="empty">ネガティブのタグはまだありません</span>';
+    $('#chipsP').innerHTML = pos.length ? pos.map(i => chipHtml(i, 'pos', true)).join('') : '<span class="empty">タグを押すと、ここに並びます</span>';
+    $('#chipsN').innerHTML = neg.length ? neg.map(i => chipHtml(i, 'neg', true)).join('') : '<span class="empty">ネガティブのタグはまだありません</span>';
     $('#trayMini').innerHTML = pos.map(i => chipHtml(i, 'pos')).concat(neg.map(i => chipHtml(i, 'neg'))).join('') || '<span class="empty">タグを押すと、ここに並びます</span>';
     $('#trayCount').textContent = `${S.pos.length} タグ` + (S.neg.length ? ` ／ ネガ ${S.neg.length}` : '');
     $('#genSummary').innerHTML = pos.length
@@ -297,8 +332,86 @@
     });
   }
   function renderPrompt() {
+    trackUndo();
     renderCats(); markPalette(); renderChips(); renderOut(); renderGen(); persistPrompt();
+    renderWarn(); renderRelated(); syncUndo();
   }
+
+  // 食い違うタグの組み合わせ
+  function renderWarn() {
+    const lbl = t => `「${P.jaLabel(t) || t}」`;
+    const msgs = P.conflicts(S.pos, S.neg).map(c => (c.kind === 'posneg'
+      ? `${lbl(c.tags[0])}がポジティブとネガティブの両方に入っています`
+      : `${c.tags.map(lbl).join('と')}が同時に入っています`));
+    $$('[data-warn]').forEach(el => {
+      el.hidden = !msgs.length;
+      el.innerHTML = msgs.map(m => `<div>⚠ ${esc(m)}</div>`).join('');
+    });
+  }
+
+  // 一緒によく使うタグ
+  function renderRelated() {
+    const bar = $('#relbar');
+    const list = !S.edit && P.hasRelated() && S.pos.length ? P.related(S.pos, S.prefs.adult, 16) : [];
+    bar.hidden = !list.length;
+    bar.innerHTML = list.length ? `<span class="rl">関連</span>` + list.map(r => tagBtn(r.t, r.ja)).join('') : '';
+  }
+  $('#relbar').addEventListener('click', e => {
+    const b = e.target.closest('.tag'); if (!b) return;
+    pressTag(b.dataset.en, 'pos');
+  });
+  $('#relbar').addEventListener('contextmenu', e => {
+    const b = e.target.closest('.tag'); if (!b) return;
+    e.preventDefault(); pressTag(b.dataset.en, 'neg');
+  });
+
+  // 並べ替え：表示順で隣と入れ替える。「最適な順序」がオンだとカテゴリをまたげない
+  function moveTo(type, t, target, after) {
+    const disp = P.ordered(S[type], S.opt.sort);
+    const it = disp.find(x => x.t === t); if (!it || t === target) return false;
+    const rest = disp.filter(x => x.t !== t);
+    let j = target == null ? -1 : rest.findIndex(x => x.t === target);
+    if (j < 0) return false;
+    rest.splice(after ? j + 1 : j, 0, it);
+    if (S.opt.sort && JSON.stringify(P.ordered(rest, true).map(x => x.t)) === JSON.stringify(disp.map(x => x.t))) {
+      toast('「最適な順序に並べ替え」がオンなので、同じカテゴリの中でだけ動かせます', 3500);
+      return false;
+    }
+    S[type] = rest; renderPrompt();
+    return true;
+  }
+  function moveBy(type, t, dir) {
+    const disp = P.ordered(S[type], S.opt.sort), i = disp.findIndex(x => x.t === t), j = i + dir;
+    if (i < 0 || j < 0 || j >= disp.length) return;
+    moveTo(type, t, disp[j].t, dir > 0);
+  }
+  let dragChip = null;
+  ['#chipsP', '#chipsN'].forEach(id => {
+    const box = $(id);
+    box.addEventListener('dragstart', e => {
+      const c = e.target.closest('.chip[data-t]'); if (!c) return;
+      dragChip = { t: c.dataset.t, type: c.dataset.type };
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', c.dataset.t); } catch (er) { /* 無視 */ }
+      c.classList.add('dragging');
+    });
+    box.addEventListener('dragend', () => { dragChip = null; $$('.chip.dragging, .chip.drop-l, .chip.drop-r').forEach(c => c.classList.remove('dragging', 'drop-l', 'drop-r')); });
+    box.addEventListener('dragover', e => {
+      const c = e.target.closest('.chip[data-t]');
+      if (!dragChip || !c || c.dataset.type !== dragChip.type) return;
+      e.preventDefault();
+      const r = c.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      $$('.chip.drop-l, .chip.drop-r').forEach(x => x.classList.remove('drop-l', 'drop-r'));
+      c.classList.add(after ? 'drop-r' : 'drop-l');
+    });
+    box.addEventListener('drop', e => {
+      const c = e.target.closest('.chip[data-t]');
+      if (!dragChip || !c || c.dataset.type !== dragChip.type) return;
+      e.preventDefault();
+      const r = c.getBoundingClientRect();
+      moveTo(dragChip.type, dragChip.t, c.dataset.t, e.clientX > r.left + r.width / 2);
+    });
+  });
 
   function recordRecent(t) {
     if (P.isLora({ t })) return;
@@ -420,10 +533,15 @@
   function openTag(type, t) {
     const it = S[type].find(x => x.t === t); if (!it) return;
     tagCtx = { type, t };
-    const lora = P.isLora(it);
-    $('#tagJa').textContent = lora ? P.loraName(t) : P.jaLabel(t) || t;
-    $('#tagEn').textContent = lora ? 'LoRA' : t;
-    $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora; $('#tagHide').hidden = lora;
+    const lora = P.isLora(it), grp = P.isGroup(it);
+    $('#tagJa').textContent = lora ? P.loraName(t) : grp ? '🎲 ' + groupLabel(t) : P.jaLabel(t) || t;
+    $('#tagEn').textContent = lora ? 'LoRA' : grp ? 'ランダム枠（生成ごとに1つを選ぶ）' : t;
+    $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora || grp; $('#tagHide').hidden = lora || grp;
+    $('#tagGroup').hidden = lora;
+    $('#tagGroup').textContent = grp ? 'ランダム枠の候補を編集' : 'ランダム枠にする（生成ごとに候補から1つを選ぶ）';
+    const disp = P.ordered(S[type], S.opt.sort), di = disp.findIndex(x => x.t === t);
+    $('#tagMove').hidden = disp.length < 2;
+    $('#tagMove [data-mv="-1"]').disabled = di <= 0; $('#tagMove [data-mv="1"]').disabled = di >= disp.length - 1;
     $('#tagHide').textContent = P.isHidden(t) ? '一覧に戻す（消したタグ）' : 'このタグを一覧から消す';
     $('#tagFlip').textContent = type === 'pos' ? 'ネガティブへ移す' : 'ポジティブへ移す';
     $('#tagFlip').className = 'btn ' + (type === 'pos' ? 'neg' : 'pos');
@@ -442,7 +560,7 @@
     if (!tagCtx) return;
     const it = S[tagCtx.type].find(x => x.t === tagCtx.t); if (!it) return;
     it.w = Math.min(2, Math.max(0, P.round(w)));
-    syncTagW(it.w); renderPrompt();
+    coalesce = true; syncTagW(it.w); renderPrompt();
   }
   $('#tagRange').addEventListener('input', e => setTagW(parseFloat(e.target.value)));
   $('#tagPre').addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (b) setTagW(+b.dataset.w); });
@@ -457,6 +575,63 @@
     renderPrompt(); renderLoraItems(); $('#dlgTag').close();
   });
   $('#tagMine').addEventListener('click', () => { const t = tagCtx.t; $('#dlgTag').close(); registerMyTag(t); });
+  $('#tagMove').addEventListener('click', e => {
+    const b = e.target.closest('[data-mv]'); if (!b || !tagCtx) return;
+    moveBy(tagCtx.type, tagCtx.t, +b.dataset.mv);
+    const disp = P.ordered(S[tagCtx.type], S.opt.sort), di = disp.findIndex(x => x.t === tagCtx.t);
+    $('#tagMove [data-mv="-1"]').disabled = di <= 0; $('#tagMove [data-mv="1"]').disabled = di >= disp.length - 1;
+  });
+  $('#tagGroup').addEventListener('click', () => { const { type, t } = tagCtx; $('#dlgTag').close(); openGroup(type, t); });
+
+  // ── ランダム枠 ──
+  let grpCtx = null;
+  function setGroupOpts(opts) {
+    const list = S[grpCtx.type], i = list.findIndex(x => x.t === grpCtx.t);
+    if (i < 0) return;
+    if (!opts.length) { list.splice(i, 1); grpCtx = null; renderPrompt(); $('#dlgPick').close(); toast('ランダム枠を外しました'); return; }
+    const t = P.makeGroup(opts);
+    if (list.some((x, k) => k !== i && x.t === t)) { toast('同じ候補のランダム枠がすでにあります'); return; }
+    list[i] = Object.assign({}, list[i], { t }); grpCtx.t = t;
+    renderPrompt(); renderGroupOpts();
+  }
+  function renderGroupOpts() {
+    if (!grpCtx) return;
+    const opts = P.groupOpts(grpCtx.t);
+    $('#gOpts').innerHTML = opts.map(o => `<span class="hidtag"><span>${esc(P.jaLabel(o) || o)}${P.jaLabel(o) ? ` <small>${esc(o)}</small>` : ''}</span><button class="btn sm" data-gdel="${esc(o)}">外す</button></span>`).join('');
+    renderGroupFind();
+  }
+  function renderGroupFind() {
+    const q = ($('#gQ') || {}).value || '', opts = P.groupOpts(grpCtx.t), have = new Set(opts.map(P.norm));
+    let res, title;
+    if (q.trim()) { res = P.search(q, S.prefs.adult, 24); title = `「${q.trim()}」の検索結果`; }
+    else { res = opts.length ? P.similar(opts[0], S.prefs.adult, 24) : []; title = '同じ種類のタグ'; }
+    res = res.filter(r => !have.has(P.norm(r.t)));
+    let h = res.length ? group(title, res.map(r => tagBtn(r.t, r.ja)).join('')) : '';
+    if (q.trim() && !hasJa(q) && !res.some(r => P.norm(r.t) === P.norm(q))) h += group('辞書にないタグ', tagBtn(q.trim(), '', { raw: true, note: 'このまま使う' }));
+    $('#gFind').innerHTML = h || '<p class="empty">タグを検索して候補を追加してください。</p>';
+  }
+  function openGroup(type, t) {
+    const it = S[type].find(x => x.t === t); if (!it) return;
+    if (!P.isGroup(it)) {
+      const g = P.makeGroup([it.t]);
+      it.t = g; t = g; renderPrompt();
+    }
+    grpCtx = { type, t };
+    openPick('ランダム枠', `<p class="note">生成するたびに、この中から1つを選んで使います（1枚ごとに選び直します）。髪の色や服を少しずつ変えて試すときに便利です。</p>
+      <div class="field"><div class="lab">候補</div><div class="hidtags" id="gOpts"></div></div>
+      <div class="field"><label for="gQ">候補を追加</label><input class="input" id="gQ" type="search" placeholder="タグを検索（日本語・英語）" autocomplete="off"></div>
+      <div id="gFind" class="gfind"></div>
+      <div class="row2"><button type="button" class="btn primary" data-gdone>完了</button></div>`, e => {
+      if (e.target.closest('[data-gdone]')) { grpCtx = null; return true; }
+      const d = e.target.closest('[data-gdel]');
+      if (d) { setGroupOpts(P.groupOpts(grpCtx.t).filter(o => o !== d.dataset.gdel)); return false; }
+      const a = e.target.closest('#gFind .tag');
+      if (a) { setGroupOpts(P.groupOpts(grpCtx.t).concat([a.dataset.en])); return false; }
+      return false;
+    });
+    $('#gQ').addEventListener('input', renderGroupFind);
+    renderGroupOpts();
+  }
   $('#tagHide').addEventListener('click', () => {
     const t = tagCtx.t; $('#dlgTag').close();
     if (P.isHidden(t)) { restoreTag(t); toast('一覧に戻しました'); } else hideTag(t);
@@ -494,9 +669,10 @@
     syncGenButtons();
   }
   function syncGenButtons() {
-    $$('[data-generate]').forEach(b => { b.disabled = !!offlineMsg || !!S.job; b.textContent = S.job ? '生成中…' : '生成する'; });
-    $$('[data-stop]').forEach(b => { b.hidden = !S.job; });
-    $('#bnGen').hidden = !S.job;
+    const act = activeJobs(), running = act.some(j => j.state === 'running');
+    $$('[data-generate]').forEach(b => { b.disabled = !!offlineMsg; b.textContent = act.length ? '予約する' : '生成する'; });
+    $$('[data-stop]').forEach(b => { b.hidden = !running; });
+    $('#bnGen').hidden = !act.length;
   }
   async function connect() {
     if (!Api.configured()) {
@@ -520,7 +696,7 @@
       }
       if (!wasOnline) {
         syncLibrary();
-        if (S.job) pollJob();
+        poll(); syncDict();
         if (S.view === 'gallery') loadGallery(true);
       }
     } catch (e) {
@@ -559,9 +735,27 @@
       const [aw, ah] = a.split(':').map(Number), k = 14 / Math.max(aw, ah);
       return `<button class="asp ${g.aspect === a ? 'on' : ''}" data-asp="${a}" title="${(SIZE_TABLE[curBase()] || SIZE_TABLE[512])[a].join('×')}"><i style="width:${Math.round(aw * k)}px;height:${Math.round(ah * k)}px"></i>${a}</button>`;
     }).join('');
-    const aspects = `<div class="field"><div class="lab">縦横比<span class="size-t">${w}×${h}</span></div><div class="aspects">${asp}</div></div>`;
+    const aspects = S.i2i
+      ? `<div class="field"><div class="lab">サイズ<span class="size-t">${S.i2i.w}×${S.i2i.h}（元の画像と同じ）</span></div></div>`
+      : `<div class="field"><div class="lab">縦横比<span class="size-t">${w}×${h}${hrOn() ? ` → ${hrSize(w)}×${hrSize(h)}` : ''}</span></div><div class="aspects">${asp}</div></div>`;
     const count = `<div class="field"><label>枚数</label><div class="seg">${COUNTS.map(n => `<button data-n="${n}" class="${g.batch === n ? 'on' : ''}">${n}</button>`).join('')}</div></div>`;
-    return model + lora + aspects + count;
+    const tg = (k, on, label, title) => `<button class="tgl ${on ? 'on' : ''}" data-tg="${k}" aria-pressed="${on}" title="${esc(title)}">${esc(label)}</button>`;
+    const finish = `<div class="field"><div class="lab">仕上げ</div><div class="tgls">`
+      + tg('hr', hrOn(), hrOn() ? `高解像度化 ×${g.hrScale}` : '高解像度化', S.i2i ? '画像から作り直すときは使えません' : '小さく描いてから拡大し、細部を描き直します（Hires.fix）')
+      + tg('ad', g.ad, '顔・手の補正', '顔や手を見つけて描き直します（ADetailer）')
+      + tg('seed', g.seed >= 0, g.seed >= 0 ? `シード固定 ${g.seed}` : 'シード固定', 'シードを固定すると、タグを1つ変えたときの違いを比べられます')
+      + `</div></div>`;
+    return i2iHtml(dock) + model + lora + aspects + count + finish;
+  }
+  const hrOn = () => !!S.gen.hr && !S.i2i;
+  const hrSize = v => Math.round(v * S.gen.hrScale / 8) * 8;
+  function i2iHtml(dock) {
+    const t = S.i2i; if (!t) return '';
+    const img = `<img src="${esc(Api.imageUrl(t.file, true))}" alt="元の画像">`;
+    const range = `<input type="range" min="0.1" max="0.9" step="0.05" value="${t.denoise}" data-i2i aria-label="変化の強さ">`;
+    if (dock) return `<div class="i2i mini">${img}<span class="lab">変化 <b data-i2iv>${P.fmtW(t.denoise)}</b></span>${range}<button class="btn sm" data-act="i2iOff" title="画像から作り直すのをやめる">✕</button></div>`;
+    return `<div class="i2i">${img}<div class="i2i-b"><div class="lab">この画像から作り直す<button class="btn sm" data-act="i2iOff">やめる</button></div>
+      ${range}<div class="scale"><span>元に近い</span><b data-i2iv>${P.fmtW(t.denoise)}</b><span>大きく変える</span></div></div></div>`;
   }
   function advHtml() {
     const info = S.info || {}, g = S.gen, [w, h] = curSize();
@@ -577,14 +771,40 @@
       <div class="field wide"><label>シード（-1 でランダム）</label><div class="seed"><input class="input num" type="number" data-g="seed" value="${g.seed}"><button class="btn sm" data-act="seedRandom">ランダム</button><button class="btn sm" data-act="seedLast">前回</button></div></div>
       <div class="field"><label>基準サイズ</label><select class="input" data-g="base">${baseOpt}</select></div>
       <div class="field"><label>幅 × 高さ（直接指定）</label><div class="wh"><input class="input num" type="number" step="8" min="64" max="2048" data-g="w" value="${w}">×<input class="input num" type="number" step="8" min="64" max="2048" data-g="h" value="${h}"></div></div>
+      <div class="field wide sub-h"><label class="ck"><input type="checkbox" data-gck="hr" ${g.hr ? 'checked' : ''}>高解像度化（Hires.fix）</label></div>
+      <div class="field"><label>倍率</label><select class="input" data-g="hrScale">${HR_SCALES.map(v => `<option value="${v}" ${+g.hrScale === v ? 'selected' : ''}>×${v}</option>`).join('')}</select></div>
+      <div class="field"><label>描き直しの強さ（0.3〜0.5 が目安）</label><input class="input num" type="number" min="0.05" max="1" step="0.05" data-g="hrDenoise" value="${g.hrDenoise}"></div>
+      <div class="field"><label>拡大方法</label><select class="input" data-g="hrUpscaler">${opts(info.upscalers && info.upscalers.length ? info.upscalers : ['Latent'], g.hrUpscaler || defaultUpscaler())}</select></div>
+      <div class="field"><label>描き直しのステップ数（0 で同じ）</label><input class="input num" type="number" min="0" max="150" data-g="hrSteps" value="${g.hrSteps}"></div>
+      <div class="field wide sub-h"><label class="ck"><input type="checkbox" data-gck="ad" ${g.ad ? 'checked' : ''}>顔・手の補正（ADetailer）</label></div>
+      <div class="field wide">${adModelsHtml()}</div>
     </div>`;
   }
+  function defaultUpscaler() {
+    const u = (S.info && S.info.upscalers) || [];
+    return u.find(x => /anime6b/i.test(x)) || u.find(x => /esrgan/i.test(x)) || u[0] || 'Latent';
+  }
+  function adModelsHtml() {
+    const list = (S.info && S.info.ad_models) || [];
+    if (!S.info) return '<p class="note">ホストに接続すると、補正に使うモデルを選べます。</p>';
+    if (!list.length) return '<p class="note">Forge に ADetailer 拡張が見つかりません。Forge の「Extensions」から adetailer を入れると使えます。</p>';
+    return `<div class="adm">${list.map(m => `<label class="ck"><input type="checkbox" data-adm="${esc(m)}" ${S.gen.adModels.includes(m) ? 'checked' : ''}>${esc(m)}</label>`).join('')}</div>`;
+  }
+  // ADetailer の既定：顔と手
+  function defaultAdModels() {
+    const list = (S.info && S.info.ad_models) || [];
+    return [list.find(m => /^face_yolov8n/.test(m)) || list.find(m => /face/i.test(m)), list.find(m => /^hand_yolov8n/.test(m)) || list.find(m => /hand/i.test(m))].filter(Boolean);
+  }
+  const usableAdModels = () => {
+    const list = (S.info && S.info.ad_models) || [];
+    return S.gen.adModels.filter(m => !S.info || list.includes(m));
+  };
   function renderGen() {
     $('#genMain').innerHTML = genMainHtml(false);
     $('#genDock').innerHTML = genMainHtml(true);
     $$('[data-advslot]').forEach(el => { el.innerHTML = advHtml(); });
     const g = S.gen;
-    $$('[data-advsum]').forEach(el => { el.textContent = `${g.steps} steps · CFG ${g.cfg} · ${g.sampler} · ${g.seed < 0 ? 'シード ランダム' : 'シード ' + g.seed}`; });
+    $$('[data-advsum]').forEach(el => { el.textContent = `${g.steps} steps · CFG ${g.cfg} · ${g.sampler} · ${g.seed < 0 ? 'シード ランダム' : 'シード ' + g.seed}${hrOn() ? ' · Hires ×' + g.hrScale : ''}${g.ad ? ' · ADetailer' : ''}`; });
   }
   function setGen(key, val) {
     const g = S.gen, num = parseFloat(val);
@@ -596,17 +816,60 @@
     } else if (key === 'steps') g.steps = isNaN(num) ? g.steps : Math.min(150, Math.max(1, Math.round(num)));
     else if (key === 'cfg') g.cfg = isNaN(num) ? g.cfg : num;
     else if (key === 'seed') g.seed = isNaN(num) ? -1 : Math.round(num);
+    else if (key === 'hrScale') g.hrScale = isNaN(num) ? g.hrScale : Math.min(4, Math.max(1, num));
+    else if (key === 'hrDenoise') g.hrDenoise = isNaN(num) ? g.hrDenoise : Math.min(1, Math.max(0.05, P.round(num)));
+    else if (key === 'hrSteps') g.hrSteps = isNaN(num) ? 0 : Math.min(150, Math.max(0, Math.round(num)));
     else g[key] = val;
     save('gen', g); renderGen();
   }
   document.addEventListener('change', e => {
-    const el = e.target.closest('[data-g]'); if (el) setGen(el.dataset.g, el.value);
+    const el = e.target.closest('[data-g]'); if (el) { setGen(el.dataset.g, el.value); return; }
+    const ck = e.target.closest('[data-gck]');
+    if (ck) { toggleGen(ck.dataset.gck, ck.checked); return; }
+    const am = e.target.closest('[data-adm]');
+    if (am) {
+      const m = am.dataset.adm, list = S.gen.adModels.filter(x => x !== m);
+      if (am.checked) list.push(m);
+      S.gen.adModels = list; S.gen.ad = list.length > 0;
+      save('gen', S.gen); renderGen(); return;
+    }
+    if (e.target.matches('[data-i2i]') && S.i2i) { save('i2i', S.i2i); save('i2iDenoise', S.i2i.denoise); renderGen(); }
   });
+  document.addEventListener('input', e => {
+    if (!e.target.matches('[data-i2i]') || !S.i2i) return;
+    S.i2i.denoise = P.round(parseFloat(e.target.value));
+    $$('[data-i2iv]').forEach(b => { b.textContent = P.fmtW(S.i2i.denoise); });
+    $$('[data-i2i]').forEach(r => { if (r !== e.target) r.value = S.i2i.denoise; });
+  });
+  // 仕上げのトグル（高解像度化・顔と手の補正・シード固定）
+  function toggleGen(k, on) {
+    const g = S.gen;
+    if (k === 'hr') {
+      if (S.i2i) { toast('画像から作り直すときは、高解像度化は使えません'); renderGen(); return; }
+      g.hr = on == null ? !g.hr : on;
+      if (g.hr && !g.hrUpscaler) g.hrUpscaler = defaultUpscaler();
+    } else if (k === 'ad') {
+      const want = on == null ? !g.ad : on;
+      if (want && S.info && !(S.info.ad_models || []).length) { toast('Forge に ADetailer 拡張が見つかりません', 3500); renderGen(); return; }
+      if (want && !usableAdModels().length) g.adModels = defaultAdModels();
+      g.ad = want;
+    } else if (k === 'seed') {
+      if (g.seed >= 0) g.seed = -1;
+      else if (S.lastSeed == null) { toast('まだ生成していません。1回生成すると、そのシードで固定できます', 3500); return; }
+      else { g.seed = S.lastSeed; toast(`シード ${g.seed} で固定しました。タグを変えて違いを比べられます`, 3000); }
+    }
+    save('gen', g); renderGen();
+  }
   document.addEventListener('click', e => {
     const a = e.target.closest('[data-asp]');
     if (a) { S.gen.aspect = a.dataset.asp; save('gen', S.gen); renderGen(); return; }
     const n = e.target.closest('[data-n]');
     if (n) { S.gen.batch = +n.dataset.n; save('gen', S.gen); renderGen(); return; }
+    const tg = e.target.closest('[data-tg]');
+    if (tg) { toggleGen(tg.dataset.tg); return; }
+    if (e.target.closest('[data-undo]')) { undo(); return; }
+    if (e.target.closest('[data-redo]')) { redo(); return; }
+    if (e.target.closest('[data-queue]')) { openQueue(); return; }
     const act = e.target.closest('[data-act]');
     if (act) {
       const k = act.dataset.act;
@@ -616,6 +879,7 @@
       else if (k === 'retry') connect();
       else if (k === 'settings') openSettings();
       else if (k === 'translate') runTranslate();
+      else if (k === 'i2iOff') { S.i2i = null; save('i2i', null); renderGen(); toast('画像から作り直すのをやめました'); }
       return;
     }
     const go = e.target.closest('[data-go]');
@@ -625,15 +889,17 @@
     const gen = e.target.closest('[data-generate]');
     if (gen) { generate(); return; }
     const stop = e.target.closest('[data-stop]');
-    if (stop) { Api.interrupt().then(() => setProg(null, '中断しています…')).catch(err => toast(err.message)); return; }
+    if (stop) { Api.interrupt(false).then(() => setProg(null, '中断しています…')).catch(err => toast(err.message)); return; }
     const chip = e.target.closest('.chip[data-t]');
     if (chip) { openTag(chip.dataset.type, chip.dataset.t); return; }
   });
 
-  // ── 生成 ──
+  // ── 生成・予約 ──
+  // 生成中でも続けて押せる（ホストで順番に処理する）。S.jobs はこの端末が出したジョブ
   let pollTimer = null;
+  const activeJobs = () => S.queue.filter(j => !FINISHED.includes(j.state));
   async function generate() {
-    if (S.job) return;
+    if (offlineMsg) return;
     const prompt = buildPos();
     if (!prompt) { toast('ポジティブプロンプトが空です'); return; }
     const g = S.gen, [w, h] = curSize();
@@ -641,16 +907,22 @@
       prompt, negative_prompt: buildNeg(), width: w, height: h, steps: g.steps, cfg_scale: g.cfg,
       sampler_name: g.sampler, scheduler: g.scheduler, seed: g.seed, batch_size: g.batch, model: g.model,
       items: { pos: S.pos, neg: S.neg },
+      hr: hrOn(), hr_scale: g.hrScale, hr_denoise: g.hrDenoise, hr_upscaler: g.hrUpscaler || defaultUpscaler(), hr_steps: g.hrSteps,
+      ad_models: g.ad ? usableAdModels() : [],
     };
+    if (S.i2i) Object.assign(body, { init_file: S.i2i.file, denoise: S.i2i.denoise, width: S.i2i.w, height: S.i2i.h });
+    const busy = activeJobs().length;
     $$('[data-generate]').forEach(b => { b.disabled = true; });
     try {
       const r = await Api.generate(body);
-      S.job = r.job_id; save('job', S.job);
-      pollJob();
+      S.jobs.push(r.job_id); save('jobs', S.jobs);
+      if (busy) toast(`予約しました（前に ${busy} 件）`);
+      S.queue.push({ id: r.job_id, state: 'queued', count: g.batch, prompt, results: [], queue_pos: busy });
+      renderQueue(); poll();
     } catch (e) {
-      syncGenButtons();
       toast('生成を開始できません：' + e.message, 3500);
     }
+    syncGenButtons();
   }
   function setProg(pct, text) {
     $$('[data-progress]').forEach(el => { el.hidden = false; if (pct != null) el.querySelector('.bar i').style.width = pct + '%'; });
@@ -661,38 +933,90 @@
     $$('[data-progtext]').forEach(el => { el.textContent = ''; });
     syncGenButtons();
   }
-  function pollJob() {
+  // 古いホスト（予約の一覧が無い版）向け：自分のジョブを1件ずつ聞く
+  async function legacyJobs() {
+    const out = [];
+    for (const id of S.jobs) {
+      try { const j = await Api.job(id); out.push(Object.assign({ id, count: 1, prompt: '' }, j)); } catch (e) { /* 消えたジョブ */ }
+    }
+    return out;
+  }
+  function poll() {
     clearTimeout(pollTimer);
-    if (!S.job) return;
-    syncGenButtons(); setProg(0, '順番待ち…');
     const tick = async () => {
-      let j;
-      try { j = await Api.job(S.job); } catch (e) {
-        if (e.status === 404) { S.job = null; save('job', null); endProgressUI(); return; }
-        setProg(null, '接続が途切れました。再接続しています…（生成はホストで続いています）');
-        pollTimer = setTimeout(tick, 3000); return;
+      let list;
+      try { list = (await Api.jobs()).items; } catch (e) {
+        if (e.status === 404) list = await legacyJobs();
+        else {
+          if (S.jobs.length) setProg(null, '接続が途切れました。再接続しています…（生成はホストで続いています）');
+          pollTimer = setTimeout(tick, 3000); return;
+        }
       }
-      if (j.state === 'queued') setProg(0, j.queue_pos > 0 ? `順番待ち（前に ${j.queue_pos} 件）` : '開始待ち…');
-      else if (j.state === 'running') {
-        const pct = Math.round((j.progress || 0) * 100);
-        setProg(pct, `${pct}%` + (j.eta ? `　残り約 ${Math.ceil(j.eta)} 秒` : '') + (j.step_text ? `　${j.step_text}` : ''));
-        if (j.preview) showLivePreview(j.preview);
-      }
-      if (['done', 'error', 'interrupted'].includes(j.state)) {
-        S.job = null; save('job', null); endProgressUI();
-        if (j.results && j.results.length) {
-          S.lastResults = j.results; renderResults();
-          S.lastSeed = j.results[0].seed; save('lastSeed', S.lastSeed);
-          S.galLoaded = false;
-          toast(j.state === 'interrupted' ? `中断しました（${j.results.length} 枚を保存）` : `${j.results.length} 枚生成しました`);
-        } else if (j.state === 'error') toast('生成に失敗しました：' + (j.error || ''), 5000);
-        else if (j.state === 'interrupted') toast('中断しました');
-        return;
-      }
-      pollTimer = setTimeout(tick, 800);
+      S.queue = list;
+      const byId = new Map(list.map(j => [j.id, j]));
+      S.jobs.slice().forEach(id => {
+        const j = byId.get(id);
+        if (j && !FINISHED.includes(j.state)) return;
+        S.jobs = S.jobs.filter(x => x !== id); save('jobs', S.jobs);
+        if (j) jobFinished(j);
+      });
+      renderQueue();
+      if (activeJobs().length || S.jobs.length) pollTimer = setTimeout(tick, 800);
     };
     tick();
   }
+  function jobFinished(j) {
+    if (j.results && j.results.length) {
+      S.lastResults = j.results; renderResults();
+      S.lastSeed = j.results[0].seed; save('lastSeed', S.lastSeed);
+      S.galLoaded = false;
+      if (S.view === 'gallery') loadGallery(true);
+      const more = activeJobs().filter(x => S.jobs.includes(x.id)).length;
+      toast((j.state === 'interrupted' ? `中断しました（${j.results.length} 枚を保存）` : `${j.results.length} 枚生成しました`) + (more ? `　残りの予約 ${more} 件` : ''));
+    } else if (j.state === 'error') toast('生成に失敗しました：' + (j.error || ''), 5000);
+    else if (j.state === 'interrupted') toast('中断しました');
+  }
+  function renderQueue() {
+    const act = activeJobs(), run = act.find(j => j.state === 'running'), waiting = act.filter(j => j.state === 'queued');
+    if (run) {
+      const pct = Math.round((run.progress || 0) * 100);
+      setProg(pct, `${pct}%` + (run.eta ? `　残り約 ${Math.ceil(run.eta)} 秒` : '') + (run.step_text ? `　${run.step_text}` : ''));
+      if (run.preview && S.jobs.includes(run.id)) showLivePreview(run.preview);
+    } else if (waiting.length) setProg(0, '開始待ち…');
+    else endProgressUI();
+    $$('[data-queue]').forEach(el => {
+      el.hidden = !waiting.length;
+      el.textContent = `予約 ${waiting.length} 件`;
+    });
+    syncGenButtons();
+    if ($('#dlgQueue').open) renderQueueList();
+  }
+  function renderQueueList() {
+    const items = S.queue.slice().reverse();
+    const st = j => (j.state === 'running' ? `生成中 ${Math.round((j.progress || 0) * 100)}%` : j.state === 'queued' ? '待ち'
+      : j.state === 'done' ? '完了' : j.state === 'error' ? 'エラー' : '中断');
+    $('#queueList').innerHTML = items.length ? items.map(j => `<div class="qitem ${j.state}">
+        <span class="qs">${st(j)}</span>
+        <span class="qp" title="${esc(j.prompt || '')}">${j.i2i ? '<b>画像から</b> ' : ''}${esc(j.prompt || '—')}</span>
+        <span class="qn">${j.count || 1} 枚${S.jobs.includes(j.id) || FINISHED.includes(j.state) ? '' : '・他の端末'}</span>
+        ${FINISHED.includes(j.state) ? '' : `<button class="btn sm danger" data-qcancel="${esc(j.id)}">${j.state === 'running' ? '中断' : '取り消す'}</button>`}
+      </div>`).join('') : '<p class="empty">予約はありません。</p>';
+    $('#queueClear').hidden = !S.queue.some(j => j.state === 'queued');
+  }
+  function openQueue() { renderQueueList(); if (!$('#dlgQueue').open) $('#dlgQueue').showModal(); }
+  $('#queueList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-qcancel]'); if (!b) return;
+    b.disabled = true;
+    try { await Api.cancelJob(b.dataset.qcancel); poll(); } catch (er) { toast(er.message); }
+  });
+  $('#queueClear').addEventListener('click', async () => {
+    try {
+      const run = activeJobs().find(j => j.state === 'running');
+      for (const j of activeJobs().filter(x => x.state === 'queued')) await Api.cancelJob(j.id);
+      toast(run ? '待っている予約を取り消しました（生成中の分はそのまま続けます）' : '予約を取り消しました');
+      poll();
+    } catch (er) { toast(er.message); }
+  });
   function showLivePreview(src) {
     let live = $('#results .live');
     if (!live) { $('#results').innerHTML = '<img class="live shown" alt="生成途中のプレビュー">'; live = $('#results .live'); }
@@ -710,7 +1034,7 @@
   async function loadGallery(reset) {
     if (!S.online) { $('#galGrid').innerHTML = '<p class="empty">ホストPCに接続すると、生成した画像がここに並びます。</p>'; $('#galMore').hidden = true; return; }
     try {
-      const r = await Api.history(reset ? 0 : S.gal.length, PAGE);
+      const r = await Api.history(reset ? 0 : S.gal.length, PAGE, S.galFav);
       S.gal = reset ? r.items : S.gal.concat(r.items);
       S.galTotal = r.total; S.galLoaded = true;
       renderGallery();
@@ -718,10 +1042,46 @@
   }
   function renderGallery() {
     $('#galCount').textContent = `${S.galTotal} 枚`;
+    const sel = S.galSel;
+    $('#galGrid').classList.toggle('selecting', !!sel);
     $('#galGrid').innerHTML = S.gal.length
-      ? S.gal.map((r, i) => `<button data-gi="${i}" aria-label="画像 ${i + 1} を開く"><img src="${esc(Api.imageUrl(r.file, true))}" alt="" loading="lazy"></button>`).join('')
-      : '<p class="empty">まだ画像がありません。「生成」から作ってみてください。</p>';
+      ? S.gal.map((r, i) => `<button data-gi="${i}" class="${sel && sel.has(r.id) ? 'sel' : ''}" aria-label="画像 ${i + 1} を${sel ? '選ぶ' : '開く'}"><img src="${esc(Api.imageUrl(r.file, true))}" alt="" loading="lazy">${r.fav ? '<span class="star" aria-label="お気に入り">★</span>' : ''}${sel ? '<span class="selmark"></span>' : ''}</button>`).join('')
+      : `<p class="empty">${S.galFav ? 'お気に入りの画像はまだありません。画像を開いて「☆ お気に入り」を押すと、ここに集まります。' : 'まだ画像がありません。「生成」から作ってみてください。'}</p>`;
     $('#galMore').hidden = S.gal.length >= S.galTotal;
+    $('#galFav').setAttribute('aria-pressed', String(S.galFav));
+    $('#galFav').textContent = S.galFav ? '★ お気に入り' : '☆ お気に入り';
+    $('#galSelBar').hidden = !sel;
+    $('#galSel').hidden = !!sel;
+    if (sel) {
+      $('#galSelN').textContent = `${sel.size} 枚を選択中`;
+      $('#galSelDel').disabled = !sel.size;
+      if (!galDelArmed) $('#galSelDel').textContent = '削除';
+    }
+  }
+  let galDelArmed = false;
+  function setGalSel(on) { S.galSel = on ? new Set() : null; galDelArmed = false; renderGallery(); }
+  async function deleteSelected() {
+    const ids = Array.from(S.galSel || []); if (!ids.length) return;
+    if (!galDelArmed) { galDelArmed = true; $('#galSelDel').textContent = `もう一度押すと ${ids.length} 枚を削除`; return; }
+    galDelArmed = false;
+    try {
+      const r = await Api.deleteImages(ids);
+      const gone = new Set(ids);
+      S.gal = S.gal.filter(x => !gone.has(x.id)); S.galTotal = Math.max(0, S.galTotal - (r.deleted || 0));
+      S.lastResults = S.lastResults.filter(x => !gone.has(x.id)); renderResults();
+      S.galSel = null; renderGallery();
+      toast(`${r.deleted || 0} 枚を削除しました`);
+    } catch (e) { toast('削除できません：' + e.message); renderGallery(); }
+  }
+  async function toggleFav(r) {
+    const fav = !r.fav;
+    try {
+      await Api.setFav(r.id, fav);
+      [S.gal, S.lastResults, vList].forEach(list => list.forEach(x => { if (x.id === r.id) x.fav = fav; }));
+      r.fav = fav;
+      renderGallery(); if ($('#dlgView').open) renderViewer();
+      toast(fav ? 'お気に入りに入れました' : 'お気に入りから外しました');
+    } catch (e) { toast(e.message); }
   }
 
   // ── ビューア ──
@@ -733,11 +1093,15 @@
     $('#vImg').src = Api.imageUrl(r.file, false);
     $('#vPos').textContent = `${vIdx + 1} / ${vList.length}`;
     $('#vPrev').disabled = vIdx <= 0; $('#vNext').disabled = vIdx >= vList.length - 1;
+    const fin = [r.hr ? `高解像度化 ×${r.hr.scale}（${r.hr.upscaler}・強さ ${r.hr.denoise}）` : '', r.ad && r.ad.length ? `顔・手の補正（${r.ad.join(', ')}）` : '']
+      .filter(Boolean).join('、');
     const rows = [
       ['日時', new Date(r.created * 1000).toLocaleString('ja-JP')], ['シード', r.seed], ['サイズ', `${r.width}×${r.height}`],
       ['モデル', r.model], ['サンプラー', `${r.sampler_name} / ${r.scheduler} / ${r.steps} steps / CFG ${r.cfg_scale}`],
-      ['ポジティブ', r.prompt], ['ネガティブ', r.negative_prompt || '—'],
-    ];
+    ].concat(fin ? [['仕上げ', fin]] : [], r.i2i ? [['作り直し', `画像から（変化の強さ ${r.i2i.denoise}）`]] : [],
+      r.template ? [['ランダム枠', r.template]] : [], [['ポジティブ', r.prompt], ['ネガティブ', r.negative_prompt || '—']]);
+    $('#vFav').textContent = r.fav ? '★ お気に入り' : '☆ お気に入り';
+    $('#vFav').classList.toggle('on', !!r.fav);
     $('#vMeta').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v == null ? '' : v)}</dd>`).join('');
     $('#vSave').textContent = Api.isAndroid ? '端末に保存' : 'フォルダを開く';
     $('#vSave').hidden = !Api.isAndroid && !(S.info && S.info.host_local);
@@ -748,13 +1112,27 @@
     S.neg = r.items && r.items.neg ? r.items.neg.map(x => Object.assign({}, x)) : P.parse(r.negative_prompt);
     const g = S.gen;
     Object.assign(g, { steps: r.steps, cfg: r.cfg_scale, sampler: r.sampler_name, scheduler: r.scheduler, model: r.model || g.model, seed: withSeed ? r.seed : -1 });
-    const [w, h] = curSize();
-    if (w !== r.width || h !== r.height) { g.aspect = 'custom'; g.w = r.width; g.h = r.height; }
+    if (r.hr) Object.assign(g, { hr: true, hrScale: r.hr.scale, hrDenoise: r.hr.denoise, hrUpscaler: r.hr.upscaler });
+    else if (!r.i2i) g.hr = false;
+    if (r.ad && r.ad.length) Object.assign(g, { ad: true, adModels: r.ad.slice() });
+    const [bw, bh] = r.hr && r.hr.base ? r.hr.base : [r.width, r.height];
+    if (!r.i2i) {
+      const [w, h] = curSize();
+      if (w !== bw || h !== bh) { g.aspect = 'custom'; g.w = bw; g.h = bh; }
+    }
     save('gen', g);
+    if (S.i2i) { S.i2i = null; save('i2i', null); }
     renderPrompt();
     $('#dlgView').close();
     setView(mobile() ? 'gen' : 'tags');
     toast(withSeed ? 'シードを固定して設定を読み込みました' : '設定を読み込みました');
+  }
+  // この画像をもとに作り直す（img2img）。タグも読み込むので、変えたいところだけ直せる
+  function startI2i(r) {
+    reuse(r, false);
+    S.i2i = { file: r.file, id: r.id, w: r.width, h: r.height, denoise: (S.i2i && S.i2i.denoise) || load('i2iDenoise', 0.5) };
+    save('i2i', S.i2i); renderGen();
+    toast('この画像から作り直します。タグを変えて「生成する」を押してください', 4000);
   }
   async function saveToDevice(r) {
     if (!Api.isAndroid) { try { await Api.openFolder(); } catch (e) { toast(e.message); } return; }
@@ -813,6 +1191,78 @@
       <div class="row"><button class="btn primary" id="impReg">まとめて登録</button></div></section>`;
   }
 
+  // ── タグ辞書 ──
+  // Android 版は、ホストから受け取った新しい辞書を端末に保存して使う（アプリを入れ替えなくても辞書を更新できる）
+  const idb = {
+    db: null,
+    open() {
+      if (this.db) return this.db;
+      this.db = new Promise((res, rej) => {
+        const r = indexedDB.open('pa', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+      });
+      return this.db;
+    },
+    async get(k) {
+      const db = await this.open();
+      return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    },
+    async set(k, v) {
+      const db = await this.open();
+      return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+    },
+  };
+  const fixTags = k => { S[k].forEach(i => { if (!P.isLora(i) && !P.isGroup(i)) i.t = P.canonical(i.t); }); };
+  async function bootDict() {
+    let rows = null, rel = null;
+    if (Api.isAndroid) {
+      try {
+        const d = await idb.get('dict'); if (d && Array.isArray(d.data)) { rows = d.data; S.dictV = d.v; }
+        const r = await idb.get('related'); if (r && r.data) { rel = r.data; S.relatedV = r.v; }
+      } catch (e) { /* 保存領域が使えない */ }
+    }
+    P.loadDict(rows || 'data/dict.json').then(() => {
+      // 古い保存データのタグを辞書の表記にそろえる
+      ['pos', 'neg'].forEach(fixTags);
+      renderPalette(); renderPrompt(); renderDictInfo(); resetUndo();
+    }).catch(() => { renderPalette(); renderDictInfo(); });
+    if (rel) { P.loadRelated(rel); renderRelated(); }
+    else fetch('data/related.json').then(r => (r.ok ? r.json() : null)).then(o => { if (o) { P.loadRelated(o); renderRelated(); } }).catch(() => {});
+  }
+  async function syncDict() {
+    if (!Api.isAndroid) return false;
+    let changed = false;
+    for (const name of ['dict', 'related']) {
+      try {
+        const r = await Api.dict(name, S[name + 'V']);
+        if (!r || r.same || !r.data) continue;
+        const first = !S[name + 'V'];
+        await idb.set(name, { v: r.v, data: r.data });
+        S[name + 'V'] = r.v;
+        if (name === 'related') { P.loadRelated(r.data); renderRelated(); }
+        else if (!first || r.data.length !== P.dictSize) changed = true;
+      } catch (e) { /* 古いホスト */ }
+    }
+    if (changed) toast('タグ辞書が新しくなりました', 8000, { label: '今すぐ反映', fn: () => location.reload() });
+    return changed;
+  }
+  $('#dictUpdate').addEventListener('click', async () => {
+    const m = $('#dictMsg'), b = $('#dictUpdate');
+    if (!S.online) { m.className = 'test-msg ng'; m.textContent = 'ホストPCに接続してから押してください'; return; }
+    b.disabled = true; m.className = 'test-msg'; m.textContent = '確認しています…';
+    try {
+      const r = await Api.updateDict();
+      if (!r.ok) { m.className = 'test-msg ng'; m.textContent = r.error || '取り込めませんでした'; return; }
+      if (Api.isAndroid) await syncDict();
+      if (r.changed && r.changed.length) {
+        m.className = 'test-msg ok'; m.textContent = '新しい辞書を取り込みました';
+        if (!Api.isAndroid) toast('新しい辞書を取り込みました', 8000, { label: '今すぐ反映', fn: () => location.reload() });
+      } else { m.className = 'test-msg ok'; m.textContent = '辞書は最新です'; }
+    } catch (e) { m.className = 'test-msg ng'; m.textContent = e.message; }
+    finally { b.disabled = false; }
+  });
+
   // ── 設定ダイアログ ──
   async function openSettings() {
     const c = Api.conn;
@@ -820,7 +1270,7 @@
     const local = S.info && S.info.host_local;
     $('#setRemote').hidden = !!local; $('#setHost').hidden = !local;
     $('#pAdult').checked = S.prefs.adult; $('#pBlur').checked = S.prefs.blur; $('#pEn').checked = S.prefs.en;
-    renderCustomCats(); renderHiddenTags(); renderDictInfo();
+    renderCustomCats(); renderHiddenTags(); renderDictInfo(); $('#dictMsg').textContent = '';
     if (!$('#dlgSettings').open) $('#dlgSettings').showModal();
     if (local) {
       try {
@@ -924,13 +1374,13 @@
     e.preventDefault();
     const it = S[c.dataset.type].find(x => x.t === c.dataset.t); if (!it) return;
     it.w = Math.min(2, Math.max(0, P.round(it.w + (e.deltaY < 0 ? 0.05 : -0.05))));
-    renderPrompt();
+    coalesce = true; renderPrompt();
   }, { passive: false }));
 
   // プロンプト欄
   $('#composer').addEventListener('click', e => {
     const c = e.target.closest('[data-clear]');
-    if (c) { S[c.dataset.clear] = []; renderPrompt(); }
+    if (c && S[c.dataset.clear].length) { S[c.dataset.clear] = []; renderPrompt(); toast('クリアしました', 5000, { label: '元に戻す', fn: undo }); }
   });
   ['optSort', 'optUnderscore', 'optBreak'].forEach(id => $('#' + id).addEventListener('change', () => {
     S.opt = { sort: $('#optSort').checked, underscore: $('#optUnderscore').checked, brk: $('#optBreak').checked };
@@ -947,7 +1397,7 @@
     if (b) { const p = DATA.presets.find(x => x.id === b.dataset.preset); applyPreset(p.pos, p.neg, p.name); return; }
     const u = e.target.closest('[data-upreset]');
     if (u) { const p = S.lib.presets.find(x => x.id === u.dataset.upreset); if (p) applyPreset(p.pos, p.neg, p.name); return; }
-    if (e.target.closest('#clearAll')) { S.pos = []; S.neg = []; renderPrompt(); toast('すべて消去しました'); return; }
+    if (e.target.closest('#clearAll')) { S.pos = []; S.neg = []; renderPrompt(); toast('すべて消去しました', 5000, { label: '元に戻す', fn: undo }); return; }
     if (e.target.closest('#presetSave')) {
       openPick('プリセットとして保存', '<form class="row" id="psForm"><input class="input" id="psName" placeholder="プリセットの名前" required><button class="btn primary" type="submit">保存</button></form>', () => false);
       $('#psForm').addEventListener('submit', ev => {
@@ -997,7 +1447,15 @@
   $('#btnAdv').addEventListener('click', () => { renderGen(); $('#dlgAdv').showModal(); });
 
   // ギャラリー・ビューア
-  $('#galGrid').addEventListener('click', e => { const b = e.target.closest('[data-gi]'); if (b) openViewer(S.gal, +b.dataset.gi); });
+  $('#galGrid').addEventListener('click', e => {
+    const b = e.target.closest('[data-gi]'); if (!b) return;
+    const r = S.gal[+b.dataset.gi];
+    if (S.galSel) {
+      if (S.galSel.has(r.id)) S.galSel.delete(r.id); else S.galSel.add(r.id);
+      galDelArmed = false; renderGallery(); return;
+    }
+    openViewer(S.gal, +b.dataset.gi);
+  });
   $('#galMore').addEventListener('click', () => loadGallery(false));
   $('#galReload').addEventListener('click', () => loadGallery(true));
   $('#vPrev').addEventListener('click', () => { if (vIdx > 0) { vIdx--; resetDel(); renderViewer(); } });
@@ -1006,6 +1464,13 @@
   $('#vReuseSeed').addEventListener('click', () => reuse(vList[vIdx], true));
   $('#vSave').addEventListener('click', () => saveToDevice(vList[vIdx]));
   $('#vDelete').addEventListener('click', deleteCurrent);
+  $('#vFav').addEventListener('click', () => toggleFav(vList[vIdx]));
+  $('#vI2i').addEventListener('click', () => startI2i(vList[vIdx]));
+  $('#galFav').addEventListener('click', () => { S.galFav = !S.galFav; S.galSel = null; loadGallery(true); });
+  $('#galSel').addEventListener('click', () => setGalSel(true));
+  $('#galSelCancel').addEventListener('click', () => setGalSel(false));
+  $('#galSelAll').addEventListener('click', () => { S.galSel = new Set(S.gal.map(r => r.id)); galDelArmed = false; renderGallery(); });
+  $('#galSelDel').addEventListener('click', deleteSelected);
   $('#dlgView').addEventListener('close', resetDel);
   let touchX = null;
   $('#dlgView').addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, { passive: true });
@@ -1017,6 +1482,11 @@
   document.addEventListener('keydown', e => {
     if ($('#dlgView').open) { if (e.key === 'ArrowLeft') $('#vPrev').click(); if (e.key === 'ArrowRight') $('#vNext').click(); }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) generate();
+    const typing = e.target.closest && e.target.closest('input, textarea, select');
+    if (!typing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !$$('dialog[open]').length) {
+      e.preventDefault(); if (e.shiftKey) redo(); else undo();
+    }
+    if (!typing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !$$('dialog[open]').length) { e.preventDefault(); redo(); }
   });
 
   // 設定
@@ -1081,6 +1551,7 @@
     if (open.length) { open[open.length - 1].close(); return true; }
     if ($('#app').classList.contains('sheet')) { closeSheet(); return true; }
     if (S.edit) { setEdit(false); return true; }
+    if (S.galSel && S.view === 'gallery') { setGalSel(false); return true; }
     if (S.cat === 'series' && S.series != null && !S.q) { S.series = null; renderHint(); renderPalette(); return true; }
     if (S.q) { S.q = ''; $('#search').value = ''; renderCats(); renderHint(); renderPalette(); return true; }
     if (mobile() && S.view !== 'tags') { setView('tags'); return true; }
@@ -1094,13 +1565,9 @@
   $('#app').classList.toggle('blur', !!S.prefs.blur);
   $('#enToggle').setAttribute('aria-pressed', String(!!S.prefs.en));
   renderPresets(); renderHint(); renderPalette(); renderPrompt(); setView('tags'); showOffline(null);
-  P.loadDict('data/dict.json').then(() => {
-    // 古い保存データのタグを辞書の表記にそろえる
-    ['pos', 'neg'].forEach(k => { S[k].forEach(i => { if (!P.isLora(i)) i.t = P.canonical(i.t); }); });
-    renderPalette(); renderPrompt(); renderDictInfo();
-  }).catch(() => { renderPalette(); renderDictInfo(); });
+  bootDict();
   if (Api.isAndroid && !Api.configured()) setTimeout(openSettings, 300);
   connect();
-  setInterval(() => { if (!S.job && document.visibilityState === 'visible') connect(); }, 60000);
+  setInterval(() => { if (!activeJobs().length && document.visibilityState === 'visible') connect(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !S.online) connect(); });
 })();
