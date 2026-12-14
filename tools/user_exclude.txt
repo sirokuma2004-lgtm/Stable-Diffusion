@@ -13040,17 +13040,10 @@ cum on feet
 cum on hands
 
 # アクション・服装の組み合わせタグ（手入力で指定する運用。〜を持つ・〜を直す・外した〜・脱ぐ・部位ごとのピアス・柄/素材/飾り＋服）
-holding weapon
-holding sword
-holding food
 plaid skirt
 frilled dress
 frilled skirt
-holding cup
-holding gun
 striped thighhighs
-holding phone
-holding book
 striped panties
 frilled apron
 frilled bikini
@@ -13058,39 +13051,23 @@ ribbed sweater
 denim shorts
 unworn headwear
 striped shirt
-holding umbrella
-holding staff
 torn pantyhose
 striped bikini
 fishnet pantyhose
 fur-trimmed jacket
-holding flower
 unworn hat
 holding unworn clothes
-holding knife
-holding bag
 frilled shirt
 print bikini
-holding bottle
-holding fan
-holding microphone
-holding tray
-holding polearm
 print shirt
 holding poke ball
-holding instrument
 print kimono
 fishnet thighhighs
 torn thighhighs
-holding animal
 fur-trimmed coat
-holding bouquet
 unworn eyewear
-holding stuffed toy
-holding plate
 star earrings
 cross necklace
-holding fruit
 lace-trimmed bra
 holding another's wrist
 lace-trimmed panties
@@ -13098,20 +13075,13 @@ frilled hairband
 striped dress
 o-ring bikini
 heart earrings
-holding gift
 spiked bracelet
 crescent hat ornament
 striped necktie
-holding chopsticks
-holding spoon
 print thighhighs
 fur-trimmed gloves
-holding fork
-holding cigarette
 torn shirt
-holding can
 fur-trimmed cape
-holding bow (weapon)
 see-through shirt
 holding candy
 holding card
