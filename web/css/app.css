@@ -297,8 +297,14 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 
 /* gallery */
 .gallery { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: auto; padding: 12px 14px; min-height: 0; }
-.gal-h { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.gal-h h2 { margin: 0; font-size: 15px; }
+.gal-h { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.gal-h h2 { margin: 0; font-size: 15px; white-space: nowrap; flex-shrink: 0; }
+.gal-h .btn { white-space: nowrap; }
+@media (max-width: 560px) {
+  .gal-h h2 { flex-basis: 100%; }
+  .gal-h .btn.gal-first { margin-left: 0; }
+  .gal-h .btn { flex: 1 1 auto; justify-content: center; }
+}
 .gal-h .btn.gal-first { margin-left: auto; }
 .gal-h #galFav[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .gal-sel { position: sticky; top: -12px; z-index: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--panel);
