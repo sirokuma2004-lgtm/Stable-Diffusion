@@ -186,18 +186,4 @@ window.TAG_DATA = {
       ]},
     ]},
   ],
-  presets: [
-    { id: 'anime', name: 'アニメ',
-      pos: ['masterpiece','best quality','anime coloring','1girl','solo','looking at viewer','detailed eyes','vibrant colors','soft lighting'],
-      neg: ['worst quality','low quality','bad anatomy','bad hands','extra digits','watermark','text'] },
-    { id: 'portrait', name: 'ポートレート',
-      pos: ['masterpiece','best quality','ultra detailed','1girl','beautiful woman','looking at viewer','soft lighting','portrait','bokeh','sharp focus'],
-      neg: ['blurry','bad anatomy','deformed','bad hands','watermark','low quality'] },
-    { id: 'photo', name: '写真',
-      pos: ['RAW photo','photorealistic','hyperrealistic','8k','ultra-high resolution','natural lighting','sharp focus','film grain'],
-      neg: ['anime','illustration','painting','blurry','noise','watermark','deformed'] },
-    { id: 'landscape', name: '風景',
-      pos: ['masterpiece','best quality','no humans','scenery','epic','cinematic','dramatic lighting','vibrant colors','volumetric lighting'],
-      neg: ['blurry','low quality','watermark','text'] },
-  ],
 };

@@ -98,13 +98,12 @@ jobs:
             最新のビルドです（ブランチ `${{ github.ref_name }}`、コミット `${{ github.sha }}`）。
             - **PromptAtelier.exe** … Windows 版（ホストPCで起動）
             - **PromptAtelier.apk** … Android 版
-            - dict.json / related.json … タグ辞書（ホストの「辞書を更新」で取り込まれます）
+            - dict.json … タグ辞書（ホストの「辞書を更新」で取り込まれます）
             使い方は README を見てください。
           files: |
             out/PromptAtelier.exe
             out/PromptAtelier.apk
             web/data/dict.json
-            web/data/related.json
       - name: Publish version
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2

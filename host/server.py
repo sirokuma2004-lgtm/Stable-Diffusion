@@ -562,11 +562,11 @@ class Jobs:
 # ─────────────────────────── タグ辞書の配信 ───────────────────────────
 
 DICT_URL = "https://github.com/sirokuma2004-lgtm/Stable-Diffusion/releases/latest/download/{name}.json"
-DICT_NAMES = ("dict", "related")
+DICT_NAMES = ("dict",)
 
 
 class Dicts:
-    """タグ辞書（dict.json・related.json）を配る。
+    """タグ辞書（dict.json）を配る。
 
     アプリに同梱した辞書に加えて、GitHub の最新リリースから新しい辞書を取り込める。
     取り込んだ辞書は、同梱の辞書が変わる（アプリを入れ替える）まで優先する。
@@ -908,7 +908,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve_static(self, path: str):
         name = path.strip("/")
-        if name in ("data/dict.json", "data/related.json"):
+        if name == "data/dict.json":
             p = self.app.dicts.path(name[5:-5])
             return self.send_file(p) if p else self.error(404, "見つかりません")
         root = web_dir().resolve()

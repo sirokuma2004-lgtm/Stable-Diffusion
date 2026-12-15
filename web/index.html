@@ -37,7 +37,6 @@
         <button class="entog edtog" id="editToggle" aria-pressed="false" title="不要なタグを一覧から消す">整理</button>
       </div>
       <div class="hint" id="hint"></div>
-      <div class="relbar" id="relbar" hidden></div>
       <div id="palette" class="palette-body"></div>
     </section>
 
@@ -57,8 +56,6 @@
       </div>
       <div class="sec opts">
         <label class="ck"><input type="checkbox" id="optSort" checked>最適な順序に並べ替え</label>
-        <label class="ck"><input type="checkbox" id="optUnderscore">アンダースコアを空白に</label>
-        <label class="ck"><input type="checkbox" id="optBreak">ブロックごとに BREAK</label>
       </div>
       <div class="sec">
         <div class="out-h"><span>Positive</span><span class="out-a"><button class="btn sm" data-import>貼り付け</button><button class="btn sm pos" data-copy="pos">コピー</button></span></div>
@@ -185,6 +182,9 @@
       <label class="ck big"><input type="checkbox" id="pAdult">成人向けのタグを表示する</label>
       <label class="ck big"><input type="checkbox" id="pBlur">ギャラリーの画像をぼかす（押すと表示）</label>
       <label class="ck big"><input type="checkbox" id="pEn">タグの英語表記を表示する</label>
+      <h3>プロンプトの書き出し</h3>
+      <label class="ck big"><input type="checkbox" id="optUnderscore">タグのアンダースコアを空白にする</label>
+      <label class="ck big"><input type="checkbox" id="optBreak">カテゴリのまとまりごとに BREAK を入れる</label>
     </section>
     <section>
       <h3>自分のカテゴリ</h3>

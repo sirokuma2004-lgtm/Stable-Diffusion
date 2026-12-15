@@ -35,14 +35,14 @@
     lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [] }, load('lib', {})),
     prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
     recent: load('recent', []),
-    edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {}, tr: null,
+    edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {},
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
     jobs: load('jobs', []), queue: [], lastResults: [], i2i: load('i2i', null),
     gal: [], galTotal: 0, galLoaded: false, galFav: false, galSel: null,
-    dictV: '', relatedV: '',
+    dictV: '',
     pending: load('pending', []), cmp: load('cmp', null),
   };
-  if (!S.pos) { const p = DATA.presets[0]; S.pos = p.pos.map(t => ({ t, w: 1 })); S.neg = p.neg.map(t => ({ t, w: 1 })); }
+  if (!S.pos) { S.pos = ['masterpiece', 'best quality', '1girl', 'solo'].map(t => ({ t, w: 1 })); S.neg = ['worst quality', 'low quality', 'bad anatomy', 'bad hands', 'watermark', 'text'].map(t => ({ t, w: 1 })); }
   if (!S.neg) S.neg = [];
   if (!Array.isArray(S.jobs)) S.jobs = [];
   if (!Array.isArray(S.gen.adModels)) S.gen.adModels = [];
@@ -129,7 +129,7 @@
     S.edit = !!on;
     $('#editToggle').setAttribute('aria-pressed', String(S.edit));
     $('.palette').classList.toggle('editing', S.edit);
-    renderHint(); renderRelated();
+    renderHint();
   }
 
   // ── マイタグ・カテゴリ ──
@@ -278,14 +278,7 @@
       : `<p class="empty">「${esc(q)}」に一致するタグは見つかりませんでした。</p>`;
     const exact = res.some(r => P.norm(r.t) === P.norm(q) || (r.ja && r.ja === q));
     if (hasJa(q)) {
-      if (S.tr && S.tr.q === q) {
-        if (S.tr.state === 'busy') html += '<p class="empty">翻訳しています…</p>';
-        else if (S.tr.state === 'error') html += '<p class="empty">翻訳できませんでした。英語で検索してみてください。</p>';
-        else {
-          const en = S.tr.en, more = P.search(en, S.prefs.adult, 40).filter(r => !res.some(x => x.t === r.t));
-          html += group(`翻訳「${en}」で見つかったタグ`, more.map(r => tagBtn(r.t, r.ja, { note: name(r.cat) })).join('') + tagBtn(en, q, { raw: true, ja: q, note: '訳語をそのまま使う' }));
-        }
-      } else if (!exact) html += `<button class="btn sm more" data-act="translate">英語に翻訳して探す</button>`;
+      if (!res.length) html += '<p class="empty">辞書にない言葉は、英語のタグで入力するとそのまま使えます。</p>';
     } else if (P.isHidden(q)) {
       html += `<p class="empty">「${esc(q)}」は消したタグです。 <button class="link" data-unhide-q="${esc(q)}">一覧に戻す</button></p>`;
     } else if (!exact) {
@@ -341,7 +334,7 @@
   function renderPrompt() {
     trackUndo();
     renderCats(); markPalette(); renderChips(); renderOut(); renderGen(); persistPrompt();
-    renderWarn(); renderRelated(); syncUndo(); renderNegsets();
+    renderWarn(); syncUndo(); renderNegsets();
   }
 
   // 食い違うタグの組み合わせ
@@ -355,22 +348,6 @@
       el.innerHTML = msgs.map(m => `<div>⚠ ${esc(m)}</div>`).join('');
     });
   }
-
-  // 一緒によく使うタグ
-  function renderRelated() {
-    const bar = $('#relbar');
-    const list = !S.edit && P.hasRelated() && S.pos.length ? P.related(S.pos, S.prefs.adult, 16) : [];
-    bar.hidden = !list.length;
-    bar.innerHTML = list.length ? `<span class="rl">関連</span>` + list.map(r => tagBtn(r.t, r.ja)).join('') : '';
-  }
-  $('#relbar').addEventListener('click', e => {
-    const b = e.target.closest('.tag'); if (!b) return;
-    pressTag(b.dataset.en, 'pos');
-  });
-  $('#relbar').addEventListener('contextmenu', e => {
-    const b = e.target.closest('.tag'); if (!b) return;
-    e.preventDefault(); pressTag(b.dataset.en, 'neg');
-  });
 
   // 並べ替え：表示順で隣と入れ替える。「最適な順序」がオンだとカテゴリをまたげない
   function moveTo(type, t, target, after) {
@@ -446,9 +423,8 @@
 
   // ── プリセット ──
   function renderPresets() {
-    const b = DATA.presets.map(p => `<button class="pchip" data-preset="${p.id}">${esc(p.name)}</button>`);
     const u = S.lib.presets.map(p => `<span class="pchip user" data-upreset="${esc(p.id)}" role="button" tabindex="0">${esc(p.name)}<span class="x" data-delpreset="${esc(p.id)}" role="button" aria-label="${esc(p.name)} を削除">✕</span></span>`);
-    $('#presets').innerHTML = b.concat(u).join('') + '<button class="pchip" id="presetSave">＋ 今の内容を保存</button><button class="pchip" id="clearAll">すべて消去</button>';
+    $('#presets').innerHTML = (u.length ? '<span class="ns-l">プリセット</span>' : '') + u.join('') + '<button class="pchip" id="presetSave">＋ 今の内容をプリセットに保存</button><button class="pchip" id="clearAll">すべて消去</button>';
   }
   function applyPreset(pos, neg, name) {
     S.pos = pos.map(x => (typeof x === 'string' ? { t: x, w: 1 } : Object.assign({}, x)));
@@ -482,21 +458,6 @@
     if (!quiet) toast(`ネガティブを「${x.name}」にしました`, 4000, { label: '元に戻す', fn: undo });
   }
 
-  // ── 翻訳（辞書で見つからない日本語だけ） ──
-  async function translate(text) {
-    const r = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=ja|en');
-    const d = await r.json();
-    if (d.responseStatus !== 200) throw new Error('translate');
-    return d.responseData.translatedText.toLowerCase().replace(/[.。]$/, '').trim();
-  }
-  async function runTranslate() {
-    const q = S.q.trim();
-    S.tr = { q, state: 'busy' }; renderPalette();
-    try { const en = await translate(q); if (S.q.trim() === q) S.tr = { q, state: 'ok', en }; }
-    catch (e) { if (S.q.trim() === q) S.tr = { q, state: 'error' }; }
-    if (S.q.trim() === q) renderPalette();
-  }
-
   // ── 汎用の選択ダイアログ ──
   let pickHandler = null;
   function openPick(title, html, handler) {
@@ -527,7 +488,7 @@
       } else if (S.lib.updated > ((remote && remote.updated) || 0)) {
         await Api.saveLibrary(S.lib);
       }
-    } catch (e) { /* 古いホストなど。同期しない */ }
+    } catch (e) { /* つながらないときは同期しない */ }
   }
 
   // マイタグに登録（カテゴリと日本語名を選ぶ）
@@ -744,7 +705,7 @@
 
   // ── 生成設定 ──
   const modelBase = m => (/xl|pony|illustrious|noob/i.test(m || '') ? 1024 : 512);
-  const curBase = () => (S.gen.base === 'auto' ? modelBase(S.gen.model) : +S.gen.base);
+  const curBase = () => modelBase(S.gen.model);
   function curSize() {
     const g = S.gen;
     if (g.aspect === 'custom') return [g.w, g.h];
@@ -796,15 +757,12 @@
     const info = S.info || {}, g = S.gen, [w, h] = curSize();
     const samplers = info.samplers && info.samplers.length ? info.samplers : ['Euler a', 'Euler', 'DPM++ 2M', 'DPM++ SDE'];
     const scheds = info.schedulers && info.schedulers.length ? info.schedulers : ['Automatic', 'Karras', 'Exponential'];
-    const baseOpt = [['auto', `自動（このモデルは ${modelBase(g.model)}）`], ['512', '512（SD1.5）'], ['768', '768'], ['1024', '1024（SDXL）']]
-      .map(([v, l]) => `<option value="${v}" ${String(g.base) === v ? 'selected' : ''}>${l}</option>`).join('');
     return `<div class="advgrid">
       <div class="field"><label>ステップ数</label><input class="input num" type="number" min="1" max="150" data-g="steps" value="${g.steps}"></div>
       <div class="field"><label>CFG</label><input class="input num" type="number" min="1" max="30" step="0.5" data-g="cfg" value="${g.cfg}"></div>
       <div class="field"><label>サンプラー</label><select class="input" data-g="sampler">${opts(samplers, g.sampler)}</select></div>
       <div class="field"><label>スケジューラ</label><select class="input" data-g="scheduler">${opts(scheds, g.scheduler)}</select></div>
       <div class="field wide"><label>シード（-1 でランダム）</label><div class="seed"><input class="input num" type="number" data-g="seed" value="${g.seed}"><button class="btn sm" data-act="seedRandom">ランダム</button><button class="btn sm" data-act="seedLast">前回</button></div></div>
-      <div class="field"><label>基準サイズ</label><select class="input" data-g="base">${baseOpt}</select></div>
       <div class="field"><label>幅 × 高さ（直接指定）</label><div class="wh"><input class="input num" type="number" step="8" min="64" max="2048" data-g="w" value="${w}">×<input class="input num" type="number" step="8" min="64" max="2048" data-g="h" value="${h}"></div></div>
       <div class="field wide sub-h"><label class="ck"><input type="checkbox" data-gck="hr" ${g.hr ? 'checked' : ''}>高解像度化（Hires.fix）</label></div>
       <div class="field"><label>倍率</label><select class="input" data-g="hrScale">${HR_SCALES.map(v => `<option value="${v}" ${+g.hrScale === v ? 'selected' : ''}>×${v}</option>`).join('')}</select></div>
@@ -985,7 +943,6 @@
       else if (k === 'retry') connect();
       else if (k === 'recReset') resetToRec();
       else if (k === 'settings') openSettings();
-      else if (k === 'translate') runTranslate();
       else if (k === 'i2iOff') { S.i2i = null; save('i2i', null); renderGen(); toast('画像から作り直すのをやめました'); }
       return;
     }
@@ -1142,7 +1099,7 @@
         const over = { batch_size: 1, seed, label: '比較：' + label };
         if (d.axis === 'model') {
           over.model = v;
-          if (!S.i2i && g.base === 'auto' && g.aspect !== 'custom') { const t = SIZE_TABLE[modelBase(v)] || SIZE_TABLE[512]; const wh = t[g.aspect] || t['2:3']; over.width = wh[0]; over.height = wh[1]; }
+          if (!S.i2i && g.aspect !== 'custom') { const t = SIZE_TABLE[modelBase(v)] || SIZE_TABLE[512]; const wh = t[g.aspect] || t['2:3']; over.width = wh[0]; over.height = wh[1]; }
         } else if (d.axis === 'lora') {
           const pos = S.pos.map(i => (i.t === d.lora ? Object.assign({}, i, { w: v }) : i));
           over.prompt = P.build(pos, S.opt); over.items = { pos, neg: S.neg };
@@ -1240,24 +1197,13 @@
     $$('[data-progtext]').forEach(el => { el.textContent = ''; });
     syncGenButtons();
   }
-  // 古いホスト（予約の一覧が無い版）向け：自分のジョブを1件ずつ聞く
-  async function legacyJobs() {
-    const out = [];
-    for (const id of S.jobs) {
-      try { const j = await Api.job(id); out.push(Object.assign({ id, count: 1, prompt: '' }, j)); } catch (e) { /* 消えたジョブ */ }
-    }
-    return out;
-  }
   function poll() {
     clearTimeout(pollTimer);
     const tick = async () => {
       let list;
       try { list = (await Api.jobs()).items; } catch (e) {
-        if (e.status === 404) list = await legacyJobs();
-        else {
-          if (S.jobs.length) setProg(null, '接続が途切れました。再接続しています…（生成はホストで続いています）');
-          pollTimer = setTimeout(tick, 3000); return;
-        }
+        if (S.jobs.length) setProg(null, '接続が途切れました。再接続しています…（生成はホストで続いています）');
+        pollTimer = setTimeout(tick, 3000); return;
       }
       S.queue = list;
       const byId = new Map(list.map(j => [j.id, j]));
@@ -1760,11 +1706,10 @@
   };
   const fixTags = k => { S[k].forEach(i => { if (!P.isLora(i) && !P.isGroup(i)) i.t = P.canonical(i.t); }); };
   async function bootDict() {
-    let rows = null, rel = null;
+    let rows = null;
     if (Api.isAndroid) {
       try {
         const d = await idb.get('dict'); if (d && Array.isArray(d.data)) { rows = d.data; S.dictV = d.v; }
-        const r = await idb.get('related'); if (r && r.data) { rel = r.data; S.relatedV = r.v; }
       } catch (e) { /* 保存領域が使えない */ }
     }
     P.loadDict(rows || 'data/dict.json').then(() => {
@@ -1772,23 +1717,20 @@
       ['pos', 'neg'].forEach(fixTags);
       renderPalette(); renderPrompt(); renderDictInfo(); resetUndo();
     }).catch(() => { renderPalette(); renderDictInfo(); });
-    if (rel) { P.loadRelated(rel); renderRelated(); }
-    else fetch('data/related.json').then(r => (r.ok ? r.json() : null)).then(o => { if (o) { P.loadRelated(o); renderRelated(); } }).catch(() => {});
   }
   async function syncDict() {
     if (!Api.isAndroid) return false;
     let changed = false;
-    for (const name of ['dict', 'related']) {
-      try {
-        const r = await Api.dict(name, S[name + 'V']);
-        if (!r || r.same || !r.data) continue;
-        const first = !S[name + 'V'];
-        await idb.set(name, { v: r.v, data: r.data });
-        S[name + 'V'] = r.v;
-        if (name === 'related') { P.loadRelated(r.data); renderRelated(); }
-        else if (!first || r.data.length !== P.dictSize) changed = true;
-      } catch (e) { /* 古いホスト */ }
-    }
+    try {
+      const r = await Api.dict('dict', S.dictV);
+      if (r && !r.same && r.data) {
+        const first = !S.dictV;
+        await idb.set('dict', { v: r.v, data: r.data });
+        S.dictV = r.v;
+        if (!first || r.data.length !== P.dictSize) changed = true;
+      }
+    } catch (e) { /* 取得できなければ同梱の辞書のまま */ }
+    try { await idb.set('related', null); } catch (e) { /* 以前の版の関連タグを消す */ }
     if (changed) toast('タグ辞書が新しくなりました', 8000, { label: '今すぐ反映', fn: () => location.reload() });
     return changed;
   }
@@ -1846,7 +1788,7 @@
   $('#cats').addEventListener('click', e => {
     const b = e.target.closest('.cat'); if (!b) return;
     S.cat = b.dataset.cat; save('cat', S.cat); S.series = null;
-    S.q = ''; $('#search').value = ''; S.tr = null;
+    S.q = ''; $('#search').value = '';
     renderCats(); renderHint(); renderPalette();
     $('#palette').scrollTop = 0;
     if (mobile()) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
@@ -1854,7 +1796,7 @@
   let searchTimer = null;
   $('#search').addEventListener('input', e => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { S.q = e.target.value; S.tr = null; renderCats(); renderHint(); renderPalette(); $('#palette').scrollTop = 0; }, 120);
+    searchTimer = setTimeout(() => { S.q = e.target.value; renderCats(); renderHint(); renderPalette(); $('#palette').scrollTop = 0; }, 120);
   });
   $('#enToggle').addEventListener('click', () => setPref('en', !S.prefs.en));
   $('#editToggle').addEventListener('click', () => setEdit(!S.edit));
@@ -1938,8 +1880,6 @@
   $('#presets').addEventListener('click', e => {
     const dp = e.target.closest('[data-delpreset]');
     if (dp) { S.lib.presets = S.lib.presets.filter(p => p.id !== dp.dataset.delpreset); libChanged(); toast('プリセットを削除しました'); return; }
-    const b = e.target.closest('[data-preset]');
-    if (b) { const p = DATA.presets.find(x => x.id === b.dataset.preset); applyPreset(p.pos, p.neg, p.name); return; }
     const u = e.target.closest('[data-upreset]');
     if (u) { const p = S.lib.presets.find(x => x.id === u.dataset.upreset); if (p) applyPreset(p.pos, p.neg, p.name); return; }
     if (e.target.closest('#clearAll')) { S.pos = []; S.neg = []; renderPrompt(); toast('すべて消去しました', 5000, { label: '元に戻す', fn: undo }); return; }

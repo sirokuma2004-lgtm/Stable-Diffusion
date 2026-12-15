@@ -135,38 +135,6 @@
     return Array.from(res.values()).sort((a, b) => (a.s - b.s) || (b.count - a.count)).slice(0, limit || 150);
   }
 
-  // ── 関連タグ（一緒によく使うタグ） ──
-  const REL = new Map();
-  function loadRelated(obj) {
-    REL.clear();
-    Object.entries(obj || {}).forEach(([t, list]) => REL.set(norm(t), list));
-  }
-  // 選んでいるタグ全体から、次に選びそうなタグを集める。新しく選んだタグほど重くみる
-  function related(items, adultOk, limit) {
-    const have = new Set();
-    items.forEach(it => (isGroup(it) ? groupOpts(it.t) : [it.t]).forEach(t => have.add(norm(t))));
-    const score = new Map();
-    const src = items.filter(it => !isLora(it) && !isGroup(it));
-    src.forEach((it, i) => {
-      const list = REL.get(norm(it.t)); if (!list) return;
-      // 1girl のようにどこにでも付くタグは、提案への影響を小さくする
-      const d = DICT.get(norm(it.t)), common = d && d.count > 1000000 ? 0.3 : 1;
-      const recency = common * (1 + i / Math.max(1, src.length));
-      list.forEach((t, r) => {
-        const k = norm(t);
-        if (have.has(k) || HIDDEN.has(k)) return;
-        score.set(k, (score.get(k) || 0) + recency * (1 - r / (list.length + 2)));
-      });
-    });
-    const out = [];
-    Array.from(score.entries()).sort((a, b) => b[1] - a[1]).forEach(([k]) => {
-      if (out.length >= (limit || 16)) return;
-      const d = DICT.get(k); if (!d || (!adultOk && d.adult)) return;
-      out.push({ t: d.t, ja: d.ja, cat: d.cat });
-    });
-    return out;
-  }
-  const hasRelated = () => REL.size > 0;
   // 同じ種類のタグ（同じカテゴリで、最後の語が同じもの。〜hair、〜eyes など）。ランダム枠の候補に使う
   function similar(t, adultOk, limit) {
     const info = lookup(t); if (!info || !info.cat) return [];
@@ -338,7 +306,7 @@
   window.Prompt = {
     ORDER, CAT, INDEX, indexTag, lookup, canonical, jaLabel, norm, isLora, loraName, fmtW, round, ordered, build, estimateTokens, parse,
     loadDict, dictForCat, search, setCustomCats, setHidden, isHidden, seriesGroups,
-    loadRelated, related, hasRelated, similar, conflicts, isGroup, groupOpts, makeGroup,
+    similar, conflicts, isGroup, groupOpts, makeGroup,
     get dictState() { return dictState; }, get dictSize() { return DICT.size; },
   };
 })();
