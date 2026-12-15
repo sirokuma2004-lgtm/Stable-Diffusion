@@ -206,6 +206,7 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .ck { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .ck.big { font-size: 14px; padding: 4px 0; }
 .ck input { width: 16px; height: 16px; accent-color: var(--accent); }
+.out-a { display: flex; gap: 6px; }
 .out-h { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--fg3); letter-spacing: .06em; margin: 2px 0 5px; }
 .out { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: var(--f-mono);
   font-size: 12px; line-height: 1.6; word-break: break-word; white-space: pre-wrap; min-height: 38px; max-height: 140px; overflow: auto; margin-bottom: 10px; user-select: text; }

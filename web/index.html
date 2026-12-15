@@ -60,11 +60,11 @@
         <label class="ck"><input type="checkbox" id="optBreak">ブロックごとに BREAK</label>
       </div>
       <div class="sec">
-        <div class="out-h"><span>Positive</span><button class="btn sm pos" data-copy="pos">コピー</button></div>
+        <div class="out-h"><span>Positive</span><span class="out-a"><button class="btn sm" data-import>貼り付け</button><button class="btn sm pos" data-copy="pos">コピー</button></span></div>
         <div class="out" id="outP"></div>
         <div class="out-h"><span>Negative</span><button class="btn sm neg" data-copy="neg">コピー</button></div>
         <div class="out" id="outN"></div>
-        <button class="link" id="btnImport">プロンプトを貼り付けて読み込む・まとめて登録</button>
+        <button class="link" id="btnImport" data-import>プロンプトを貼り付けて読み込む・まとめて登録</button>
         <button class="link" data-image-open>画像からプロンプトを作る・LoRA を探す</button>
       </div>
     </section>
@@ -124,7 +124,7 @@
   <div class="tray" id="tray">
     <button class="tray-h" id="trayOpen"><b id="trayCount"></b><span id="trayTok"></span><span class="grab">開く ▴</span></button>
     <div class="mini" id="trayMini"></div>
-    <div class="tray-a"><button class="btn" data-undo aria-label="元に戻す">↶</button><button class="btn" data-copy="pos">コピー</button><button class="btn primary grow" data-go="gen">生成へ ▸</button></div>
+    <div class="tray-a"><button class="btn" data-undo aria-label="元に戻す">↶</button><button class="btn" data-import>貼り付け</button><button class="btn primary grow" data-go="gen">生成へ ▸</button></div>
   </div>
 
   <nav class="bottomnav" aria-label="画面切り替え">
@@ -218,6 +218,7 @@
   <form method="dialog" class="dlg-h"><h2>プロンプトを読み込む</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
   <div class="dlg-b">
     <p class="note">WebUI のプロンプトや、ネットで見つけたプロンプトを貼り付けてください。強調 <code>(tag:1.2)</code> や <code>&lt;lora:name:0.8&gt;</code> も読み取ります。</p>
+    <div class="row"><button class="btn primary" id="impClip">クリップボードから貼り付け</button><button class="btn" id="impClear">空にする</button></div>
     <div class="field"><label for="impPos">ポジティブ</label><textarea id="impPos" class="input" rows="4"></textarea></div>
     <div class="field"><label for="impNeg">ネガティブ</label><textarea id="impNeg" class="input" rows="3"></textarea></div>
     <div class="row"><button class="btn primary" id="impApply">読み込む（今の内容を置き換え）</button></div>

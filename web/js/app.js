@@ -1630,7 +1630,30 @@
   });
 
   // 読み込み
-  $('#btnImport').addEventListener('click', () => { $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg(); $('#impNew').innerHTML = ''; $('#dlgImport').showModal(); });
+  function openImport() { $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg(); $('#impNew').innerHTML = ''; $('#dlgImport').showModal(); }
+  // WebUI の「PNG Info」形式（本文 / Negative prompt: / Steps: …）を分ける
+  function splitParams(txt) {
+    let t = String(txt || '').replace(/\r/g, '').trim();
+    const st = t.search(/\n\s*Steps:\s*\d/); if (st >= 0) t = t.slice(0, st);
+    const ni = t.search(/(^|\n)\s*Negative prompt:/i);
+    if (ni < 0) return { pos: t.trim(), neg: null };
+    return { pos: t.slice(0, ni).trim(), neg: t.slice(ni).replace(/^\s*Negative prompt:\s*/i, '').trim() };
+  }
+  async function readClip() {
+    if (window.AndroidBridge && AndroidBridge.readText) return AndroidBridge.readText() || '';
+    return navigator.clipboard.readText();
+  }
+  $$('[data-import]').forEach(b => b.addEventListener('click', openImport));
+  $('#impClear').addEventListener('click', () => { $('#impPos').value = ''; $('#impNeg').value = ''; $('#impPos').focus(); });
+  $('#impClip').addEventListener('click', async () => {
+    let txt = '';
+    try { txt = await readClip(); } catch (e) { txt = ''; }
+    if (!txt.trim()) { toast('クリップボードを読めませんでした。欄を長押しして貼り付けてください'); $('#impPos').focus(); return; }
+    const r = splitParams(txt);
+    $('#impPos').value = r.pos;
+    if (r.neg !== null) $('#impNeg').value = r.neg;
+    toast(r.neg !== null ? 'ポジティブとネガティブを貼り付けました' : 'ポジティブに貼り付けました');
+  });
   $('#impApply').addEventListener('click', () => {
     S.pos = P.parse($('#impPos').value); S.neg = P.parse($('#impNeg').value);
     S.pos.concat(S.neg).forEach(i => recordRecent(i.t));

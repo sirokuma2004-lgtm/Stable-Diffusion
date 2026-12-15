@@ -143,6 +143,29 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** クリップボードの文字を読む（貼り付けボタン用） */
+        @JavascriptInterface
+        public String readText() {
+            final String[] out = {""};
+            final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                        CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(MainActivity.this);
+                        if (t != null) out[0] = t.toString();
+                    }
+                } catch (Exception ignored) {
+                }
+                done.countDown();
+            });
+            try {
+                done.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+            return out[0];
+        }
+
         /** Civitai などのページをブラウザで開く */
         @JavascriptInterface
         public void openUrl(String url) {
