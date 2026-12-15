@@ -52,6 +52,7 @@
       </div>
       <div class="sec">
         <div class="sec-h"><b class="n">ネガティブ</b><span class="tok" id="tokN"></span><button class="link" data-clear="neg">クリア</button></div>
+        <div class="negsets" id="negsets"></div>
         <div class="chips" id="chipsN"></div>
       </div>
       <div class="sec opts">
@@ -82,7 +83,7 @@
       <div class="progress" data-progress hidden><div class="bar"><i></i></div><div class="prog-t"></div></div>
       <button class="qline" data-queue hidden></button>
       <div class="results" id="results"></div>
-      <div class="gen-go"><button class="btn primary big" data-generate>生成する</button><button class="btn big" data-stop hidden>中断</button></div>
+      <div class="gen-go"><button class="btn primary big" data-generate>生成する</button><button class="btn big" data-cmp-open title="シードを揃えて条件を変えた画像を並べます">比べる</button><button class="btn big" data-stop hidden>中断</button></div>
     </section>
 
     <!-- ギャラリー -->
@@ -111,6 +112,7 @@
       <div class="dock-row">
         <div class="gen-fields" id="genDock"></div>
         <button class="btn sm" id="btnAdv">詳細設定</button>
+        <button class="btn sm" data-cmp-open title="シードを揃えて条件を変えた画像を並べます">比べる</button>
         <span class="prog-t dock-t" data-progtext></span>
         <button class="qline" data-queue hidden></button>
         <button class="btn primary" data-generate>生成する</button>
@@ -245,7 +247,13 @@
 <!-- 生成の予約 -->
 <dialog id="dlgQueue" class="dlg small">
   <form method="dialog" class="dlg-h"><h2>生成の予約</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
-  <div class="dlg-b"><div id="queueList" class="qlist"></div><div class="row"><button class="btn sm danger" id="queueClear">待っている分をすべて取り消す</button></div></div>
+  <div class="dlg-b"><div id="queuePend" class="qlist"></div><div id="queueList" class="qlist"></div><div class="row"><button class="btn sm danger" id="queueClear">待っている分をすべて取り消す</button></div></div>
+</dialog>
+
+<!-- 比べて生成 -->
+<dialog id="dlgCmp" class="dlg wide">
+  <form method="dialog" class="dlg-h"><h2>比べて生成</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <div class="dlg-b" id="cmpBody"></div>
 </dialog>
 
 <!-- 汎用の選択 -->

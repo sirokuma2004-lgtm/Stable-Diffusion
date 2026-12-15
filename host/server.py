@@ -359,6 +359,8 @@ class Jobs:
         out = {k: j[k] for k in ("id", "state", "results", "error", "count", "created")}
         out["prompt"] = (p.get("prompt") or "")[:160]
         out["i2i"] = bool(p.get("init_file"))
+        if p.get("label"):
+            out["label"] = str(p["label"])[:60]
         if j["state"] == "queued":
             out["queue_pos"] = sum(1 for o in self.order if self.jobs[o]["state"] in ("queued", "running")
                                    and self.order.index(o) < self.order.index(j["id"]))

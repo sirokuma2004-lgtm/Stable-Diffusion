@@ -32,7 +32,7 @@
     pos: load('pos', null), neg: load('neg', null),
     opt: Object.assign({ sort: true, underscore: false, brk: false }, load('opt', {})),
     gen: Object.assign({}, GEN_DEFAULT, load('gen', {})),
-    lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [] }, load('lib', {})),
+    lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [] }, load('lib', {})),
     prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
     recent: load('recent', []),
     edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {}, tr: null,
@@ -40,6 +40,7 @@
     jobs: load('jobs', []), queue: [], lastResults: [], i2i: load('i2i', null),
     gal: [], galTotal: 0, galLoaded: false, galFav: false, galSel: null,
     dictV: '', relatedV: '',
+    pending: load('pending', []), cmp: load('cmp', null),
   };
   if (!S.pos) { const p = DATA.presets[0]; S.pos = p.pos.map(t => ({ t, w: 1 })); S.neg = p.neg.map(t => ({ t, w: 1 })); }
   if (!S.neg) S.neg = [];
@@ -47,9 +48,15 @@
   if (!Array.isArray(S.gen.adModels)) S.gen.adModels = [];
   if (!Array.isArray(S.lib.cats)) S.lib.cats = [];
   if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
+  fixLib();
+  if (!Array.isArray(S.pending)) S.pending = [];
   P.setHidden(S.lib.hidden);
   let CATS = P.setCustomCats(S.lib.cats);
 
+  function fixLib() {
+    if (!S.lib.models || typeof S.lib.models !== 'object' || Array.isArray(S.lib.models)) S.lib.models = {};
+    if (!Array.isArray(S.lib.negsets)) S.lib.negsets = [];
+  }
   function persistPrompt() { save('pos', S.pos); save('neg', S.neg); }
 
   // ── 元に戻す・やり直す ──
@@ -334,7 +341,7 @@
   function renderPrompt() {
     trackUndo();
     renderCats(); markPalette(); renderChips(); renderOut(); renderGen(); persistPrompt();
-    renderWarn(); renderRelated(); syncUndo();
+    renderWarn(); renderRelated(); syncUndo(); renderNegsets();
   }
 
   // 食い違うタグの組み合わせ
@@ -450,6 +457,31 @@
     toast(`「${name}」を読み込みました`);
   }
 
+  // ── ネガティブのセット ──
+  const NEG_BASE = ['worst quality', 'low quality', 'lowres', 'bad anatomy', 'bad hands', 'extra fingers', 'missing fingers', 'text', 'watermark', 'signature', 'jpeg artifacts'];
+  const NEGSETS = [
+    { id: 'n-basic', name: '基本', neg: NEG_BASE },
+    { id: 'n-adult', name: '成人向け', neg: ['loli', 'child', 'chibi'].concat(NEG_BASE) },
+    { id: 'n-real', name: '実写用', neg: ['worst quality', 'low quality', 'lowres', 'anime', 'cartoon', 'illustration', 'drawing', 'painting', '3d render', 'cgi', 'bad anatomy', 'bad hands', 'deformed', 'extra fingers', 'text', 'watermark'] },
+    { id: 'n-pony', name: 'Pony用', neg: ['score_6', 'score_5', 'score_4'].concat(NEG_BASE) },
+  ];
+  const negsetById = id => NEGSETS.concat(S.lib.negsets).find(x => x.id === id);
+  const negItems = list => list.map(x => (typeof x === 'string' ? { t: x, w: 1 } : Object.assign({}, x)));
+  const negKey = list => negItems(list).map(i => P.norm(i.t) + ':' + P.round(i.w)).sort().join('|');
+  const sameNeg = list => negKey(list) === negKey(S.neg);
+  function renderNegsets() {
+    const el = $('#negsets'); if (!el) return;
+    const chip = (x, user) => `<span class="pchip ${user ? 'user' : ''} ${sameNeg(x.neg) ? 'on' : ''}" data-negset="${esc(x.id)}" role="button" tabindex="0" title="${esc(negItems(x.neg).map(i => i.t).join(', '))}">${esc(x.name)}${user ? `<span class="x" data-delneg="${esc(x.id)}" role="button" aria-label="${esc(x.name)} を削除">✕</span>` : ''}</span>`;
+    el.innerHTML = '<span class="ns-l">セット</span>' + NEGSETS.map(x => chip(x, false)).join('') + S.lib.negsets.map(x => chip(x, true)).join('')
+      + '<button class="pchip" id="negSave">＋ 今のネガを保存</button>';
+  }
+  function applyNegset(x, quiet) {
+    S.neg = negItems(x.neg);
+    if (S.gen.model) { const o = Object.assign({}, S.lib.models[S.gen.model] || {}); o.neg = x.id; S.lib.models[S.gen.model] = o; libChanged(); }
+    renderPrompt();
+    if (!quiet) toast(`ネガティブを「${x.name}」にしました`, 4000, { label: '元に戻す', fn: undo });
+  }
+
   // ── 翻訳（辞書で見つからない日本語だけ） ──
   async function translate(text) {
     const r = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=ja|en');
@@ -487,8 +519,9 @@
     try {
       const remote = await Api.library();
       if (remote && remote.updated > S.lib.updated) {
-        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [] }, remote);
+        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [] }, remote);
         if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
+        fixLib(); renderNegsets();
         P.setHidden(S.lib.hidden);
         save('lib', S.lib); indexMyTags(); renderPresets(); renderCats(); renderPalette(); renderPrompt();
       } else if (S.lib.updated > ((remote && remote.updated) || 0)) {
@@ -670,7 +703,8 @@
   }
   function syncGenButtons() {
     const act = activeJobs(), running = act.some(j => j.state === 'running');
-    $$('[data-generate]').forEach(b => { b.disabled = !!offlineMsg; b.textContent = act.length ? '予約する' : '生成する'; });
+    $$('[data-generate]').forEach(b => { b.disabled = false; b.textContent = offlineMsg ? 'あとで送る' : act.length ? '予約する' : '生成する'; b.title = offlineMsg ? 'この端末に予約しておき、ホストにつながったら送ります' : ''; });
+    $$('[data-cmp-open]').forEach(b => { b.disabled = !!offlineMsg; });
     $$('[data-stop]').forEach(b => { b.hidden = !running; });
     $('#bnGen').hidden = !act.length;
   }
@@ -690,6 +724,7 @@
       if (info.forge.ok) {
         setConnPill('ok', info.host_local ? 'このPC・Forge 接続中' : 'ホスト・Forge 接続中');
         showOffline(null);
+        flushPending();
       } else {
         setConnPill('warn', 'Forge が応答しません');
         showOffline(`ホストには接続できましたが、Forge（${info.forge.url}）が応答しません。Forge を --api 付きで起動してください。`);
@@ -778,6 +813,9 @@
       <div class="field"><label>描き直しのステップ数（0 で同じ）</label><input class="input num" type="number" min="0" max="150" data-g="hrSteps" value="${g.hrSteps}"></div>
       <div class="field wide sub-h"><label class="ck"><input type="checkbox" data-gck="ad" ${g.ad ? 'checked' : ''}>顔・手の補正（ADetailer）</label></div>
       <div class="field wide">${adModelsHtml()}</div>
+      <div class="field wide prof-note"><p class="note">ステップ数・CFG・サンプラーなどは、モデルごとに覚えて切り替えます（${esc(familyRec(g.model).label)} 系）。</p><button class="btn sm" data-act="recReset">おすすめに戻す</button></div>
+      <div class="field wide sub-h"><div class="lab">比べて生成</div></div>
+      <div class="field wide prof-note"><p class="note">シードを揃えて、モデル・LoRA の強さ・CFG などを 2〜6 通りに変えて並べます。</p><button class="btn sm" data-cmp-open ${offlineMsg ? 'disabled' : ''}>比べて生成…</button></div>
     </div>`;
   }
   function defaultUpscaler() {
@@ -819,8 +857,76 @@
     else if (key === 'hrScale') g.hrScale = isNaN(num) ? g.hrScale : Math.min(4, Math.max(1, num));
     else if (key === 'hrDenoise') g.hrDenoise = isNaN(num) ? g.hrDenoise : Math.min(1, Math.max(0.05, P.round(num)));
     else if (key === 'hrSteps') g.hrSteps = isNaN(num) ? 0 : Math.min(150, Math.max(0, Math.round(num)));
+    else if (key === 'model') { const prev = g.model; g.model = val; if (prev !== val) { save('gen', g); modelChanged(prev, val); return; } }
     else g[key] = val;
+    if (PROF_KEYS.includes(key)) rememberProfile();
     save('gen', g); renderGen();
+  }
+
+  // ── モデルごとの設定（使った設定を覚え、切り替えたら戻す） ──
+  const PROF_KEYS = ['steps', 'cfg', 'sampler', 'scheduler', 'hrUpscaler', 'hrDenoise', 'hrScale'];
+  const isVpred = m => /v-?pred/i.test(m || '');
+  // 系統ごとのおすすめ（各モデルの配布ページでよく見る値）
+  function familyRec(m) {
+    const fam = modelFamily(m);
+    if (isVpred(m)) return { label: 'NoobAI v-pred', steps: 28, cfg: 4.5, sampler: 'Euler', scheduler: 'Automatic' };
+    if (fam === 'Illustrious') return { label: 'Illustrious', steps: 28, cfg: 6, sampler: 'Euler a', scheduler: 'Automatic' };
+    if (fam === 'Pony') return { label: 'Pony', steps: 25, cfg: 7, sampler: 'Euler a', scheduler: 'Automatic' };
+    if (fam === 'Flux') return { label: 'Flux', steps: 20, cfg: 1, sampler: 'Euler', scheduler: 'Simple' };
+    if (fam === 'SDXL') return { label: 'SDXL', steps: 30, cfg: 5, sampler: 'DPM++ 2M', scheduler: 'Karras' };
+    return { label: 'SD 1.5', steps: 25, cfg: 7, sampler: 'DPM++ 2M', scheduler: 'Karras' };
+  }
+  const shortModel = m => String(m || '').replace(/\s*\[[0-9a-f]+\]$/i, '').replace(/\.(safetensors|ckpt)$/i, '');
+  const setSummary = o => `${o.steps} steps · CFG ${o.cfg} · ${o.sampler}${o.scheduler && o.scheduler !== 'Automatic' ? ' ' + o.scheduler : ''}`;
+  function rememberProfile(extra) {
+    const g = S.gen; if (!g.model) return;
+    const cur = S.lib.models[g.model] || {};
+    const o = Object.assign({}, cur, extra || {});
+    PROF_KEYS.forEach(k => { o[k] = g[k]; });
+    S.lib.models[g.model] = o; libChanged();
+  }
+  // おすすめの値のうち、この Forge にあるものだけを入れる
+  function applySettings(o) {
+    const info = S.info || {}, g = S.gen;
+    PROF_KEYS.forEach(k => {
+      if (o[k] == null) return;
+      if (k === 'sampler' && info.samplers && info.samplers.length && !info.samplers.includes(o[k])) return;
+      if (k === 'scheduler' && info.schedulers && info.schedulers.length && !info.schedulers.includes(o[k])) return;
+      if (k === 'hrUpscaler' && info.upscalers && info.upscalers.length && !info.upscalers.includes(o[k])) return;
+      g[k] = o[k];
+    });
+  }
+  const hasScore = () => S.pos.some(i => /^score_\d/.test(i.t));
+  function addScoreTags() {
+    S.pos = ['score_9', 'score_8_up', 'score_7_up'].map(t => ({ t, w: 1 })).concat(S.pos.filter(i => !/^score_\d/.test(i.t)));
+    renderPrompt(); toast('score タグを先頭に入れました', 3000, { label: '元に戻す', fn: undo });
+  }
+  function removeScoreTags() {
+    S.pos = S.pos.filter(i => !/^score_\d/.test(i.t)); S.neg = S.neg.filter(i => !/^score_\d/.test(i.t));
+    renderPrompt(); toast('score タグを外しました', 3000, { label: '元に戻す', fn: undo });
+  }
+  function modelChanged(prev, next) {
+    const g = S.gen;
+    // 切り替える前のモデルの設定を覚えておく
+    if (prev) { const o = Object.assign({}, S.lib.models[prev] || {}); PROF_KEYS.forEach(k => { o[k] = g[k]; }); S.lib.models[prev] = o; }
+    const prof = S.lib.models[next], rec = familyRec(next);
+    const msgs = []; let act = null;
+    if (prof) { applySettings(prof); msgs.push(`${shortModel(next)} の前回の設定に戻しました（${setSummary(g)}）`); }
+    else { applySettings(rec); S.lib.models[next] = Object.assign({}, ...PROF_KEYS.map(k => ({ [k]: g[k] }))); msgs.push(`${rec.label} 向けのおすすめ設定にしました（${setSummary(g)}）`); }
+    if (isVpred(next)) msgs.push('v-pred モデルです。色が飛ぶときは Forge が v-pred に対応しているか確認してください');
+    // このモデルで使っていたネガティブのセット
+    const ns = prof && prof.neg && negsetById(prof.neg);
+    if (ns && !sameNeg(ns.neg)) { applyNegset(ns, true); msgs.push(`ネガティブを「${ns.name}」にしました`); act = { label: 'ネガを戻す', fn: undo }; }
+    const famP = modelFamily(prev), famN = modelFamily(next);
+    if (!act && famN === 'Pony' && !hasScore()) { msgs.push('Pony は score_9 などの品質タグがよく効きます'); act = { label: 'score タグを入れる', fn: addScoreTags }; }
+    else if (!act && famP === 'Pony' && famN !== 'Pony' && hasScore()) { msgs.push('score タグは Pony 用です'); act = { label: '外す', fn: removeScoreTags }; }
+    libChanged(); save('gen', g); renderGen(); renderNegsets();
+    toast(msgs.join('。'), 5000, act);
+  }
+  function resetToRec() {
+    const rec = familyRec(S.gen.model);
+    applySettings(rec); rememberProfile(); save('gen', S.gen); renderGen();
+    toast(`${rec.label} 向けのおすすめに戻しました（${setSummary(S.gen)}）`, 3000);
   }
   document.addEventListener('change', e => {
     const el = e.target.closest('[data-g]'); if (el) { setGen(el.dataset.g, el.value); return; }
@@ -877,6 +983,7 @@
       else if (k === 'seedRandom') setGen('seed', -1);
       else if (k === 'seedLast') { if (S.lastSeed == null) toast('まだ生成していません'); else { setGen('seed', S.lastSeed); toast(`シード ${S.lastSeed} を使います`); } }
       else if (k === 'retry') connect();
+      else if (k === 'recReset') resetToRec();
       else if (k === 'settings') openSettings();
       else if (k === 'translate') runTranslate();
       else if (k === 'i2iOff') { S.i2i = null; save('i2i', null); renderGen(); toast('画像から作り直すのをやめました'); }
@@ -898,32 +1005,232 @@
   // 生成中でも続けて押せる（ホストで順番に処理する）。S.jobs はこの端末が出したジョブ
   let pollTimer = null;
   const activeJobs = () => S.queue.filter(j => !FINISHED.includes(j.state));
-  async function generate() {
-    if (offlineMsg) return;
-    const prompt = buildPos();
-    if (!prompt) { toast('ポジティブプロンプトが空です'); return; }
+  // 今の設定から生成の依頼を作る（比較生成では一部を差し替える）
+  function genBody(over) {
     const g = S.gen, [w, h] = curSize();
     const body = {
-      prompt, negative_prompt: buildNeg(), width: w, height: h, steps: g.steps, cfg_scale: g.cfg,
+      prompt: buildPos(), negative_prompt: buildNeg(), width: w, height: h, steps: g.steps, cfg_scale: g.cfg,
       sampler_name: g.sampler, scheduler: g.scheduler, seed: g.seed, batch_size: g.batch, model: g.model,
       items: { pos: S.pos, neg: S.neg },
       hr: hrOn(), hr_scale: g.hrScale, hr_denoise: g.hrDenoise, hr_upscaler: g.hrUpscaler || defaultUpscaler(), hr_steps: g.hrSteps,
       ad_models: g.ad ? usableAdModels() : [],
     };
     if (S.i2i) Object.assign(body, { init_file: S.i2i.file, denoise: S.i2i.denoise, width: S.i2i.w, height: S.i2i.h });
+    return Object.assign(body, over || {});
+  }
+  async function submitBody(body) {
     const busy = activeJobs().length;
+    const r = await Api.generate(body);
+    S.jobs.push(r.job_id); save('jobs', S.jobs);
+    S.queue.push({ id: r.job_id, state: 'queued', count: body.batch_size, prompt: body.prompt, label: body.label, results: [], queue_pos: busy });
+    return { id: r.job_id, busy };
+  }
+  async function generate() {
+    const prompt = buildPos();
+    if (!prompt) { toast('ポジティブプロンプトが空です'); return; }
+    const body = genBody();
+    if (offlineMsg) { addPending(body); return; }
     $$('[data-generate]').forEach(b => { b.disabled = true; });
     try {
-      const r = await Api.generate(body);
-      S.jobs.push(r.job_id); save('jobs', S.jobs);
+      const { busy } = await submitBody(body);
       if (busy) toast(`予約しました（前に ${busy} 件）`);
-      S.queue.push({ id: r.job_id, state: 'queued', count: g.batch, prompt, results: [], queue_pos: busy });
       renderQueue(); poll();
     } catch (e) {
-      toast('生成を開始できません：' + e.message, 3500);
+      if (e.kind === 'network' || e.kind === 'noconf') { addPending(body); connect(); }
+      else toast('生成を開始できません：' + e.message, 3500);
     }
     syncGenButtons();
   }
+
+  // ── 接続できないあいだの予約（端末に置いておき、つながったら送る） ──
+  function addPending(body) {
+    S.pending.push({ id: 'p' + Date.now().toString(36), at: Date.now(), body });
+    save('pending', S.pending);
+    toast(Api.configured() ? `接続できないので、この端末に予約しました（${S.pending.length} 件）。つながったら送ります` : `接続先が未設定なので、この端末に予約しました（${S.pending.length} 件）`, 4000);
+    renderQueue();
+  }
+  let flushing = false;
+  async function flushPending() {
+    if (flushing || !S.pending.length || offlineMsg) return;
+    flushing = true;
+    let sent = 0;
+    try {
+      while (S.pending.length) {
+        const p = S.pending[0];
+        await submitBody(p.body);
+        S.pending.shift(); save('pending', S.pending); sent++;
+      }
+    } catch (e) {
+      toast(`端末の予約を送れませんでした（残り ${S.pending.length} 件）：${e.message}`, 4000);
+    }
+    flushing = false;
+    if (sent) { toast(`端末に置いていた予約 ${sent} 件を送りました`, 3000); poll(); }
+    renderQueue();
+  }
+
+  // ── 比べて生成（シードを揃えて1つの条件だけ変える） ──
+  const CMP_AXES = [['model', 'モデル'], ['lora', 'LoRA の強さ'], ['cfg', 'CFG'], ['steps', 'ステップ数'], ['sampler', 'サンプラー']];
+  const CMP_MAX = 6;
+  let cmpSetup = true, cmpDraft = null;
+  const cmpLoras = () => S.pos.filter(P.isLora);
+  function cmpOptions(axis) {
+    const info = S.info || {}, g = S.gen;
+    if (axis === 'model') return (info.models || [g.model]).map(m => [m, shortModel(m)]);
+    if (axis === 'lora') return [0.2, 0.4, 0.6, 0.8, 1, 1.2].map(v => [v, P.fmtW(v)]);
+    if (axis === 'cfg') return [3, 4, 5, 6, 7, 8, 10].map(v => [v, String(v)]);
+    if (axis === 'steps') return [15, 20, 25, 30, 40, 50].map(v => [v, String(v)]);
+    return (info.samplers && info.samplers.length ? info.samplers : ['Euler a', 'Euler', 'DPM++ 2M']).map(v => [v, v]);
+  }
+  function cmpDefaults(axis) {
+    const g = S.gen, has = v => cmpOptions(axis).some(o => o[0] === v);
+    if (axis === 'model') return [g.model];
+    if (axis === 'lora') return [0.4, 0.6, 0.8, 1];
+    if (axis === 'cfg') return [4, 5, 6, 7];
+    if (axis === 'steps') return [20, 30, 40];
+    return [g.sampler, 'Euler a', 'Euler', 'DPM++ 2M'].filter((v, i, a) => has(v) && a.indexOf(v) === i).slice(0, 3);
+  }
+  function openCmp() {
+    if (offlineMsg) { toast('比べて生成するには、ホストに接続してください'); return; }
+    const busy = S.cmp && S.cmp.items.some(it => !it.rec && it.state !== 'error' && it.state !== 'interrupted');
+    cmpSetup = !busy;
+    if (!cmpDraft) cmpDraft = { axis: cmpLoras().length ? 'lora' : 'cfg', vals: null, lora: null };
+    if (!cmpDraft.vals) cmpDraft.vals = cmpDefaults(cmpDraft.axis);
+    renderCmp();
+    if (!$('#dlgCmp').open) $('#dlgCmp').showModal();
+  }
+  function renderCmp() {
+    const body = $('#cmpBody');
+    if (cmpSetup || !S.cmp) { body.innerHTML = cmpSetupHtml(); return; }
+    body.innerHTML = cmpResultHtml();
+    cmpFetchMissing();
+  }
+  function cmpSetupHtml() {
+    const d = cmpDraft, g = S.gen;
+    const axes = CMP_AXES.map(([k, l]) => `<button data-cax="${k}" class="tgl ${d.axis === k ? 'on' : ''}" aria-pressed="${d.axis === k}">${l}</button>`).join('');
+    let extra = '';
+    if (d.axis === 'lora') {
+      const ls = cmpLoras();
+      if (!ls.length) return `<div class="tgls cmp-axes">${axes}</div><p class="note">ポジティブに LoRA が入っていません。先に LoRA を追加してください。</p>`;
+      if (!d.lora || !ls.some(i => i.t === d.lora)) d.lora = ls[0].t;
+      extra = `<div class="field"><label>どの LoRA</label><select class="input" id="cmpLora">${ls.map(i => `<option value="${esc(i.t)}" ${i.t === d.lora ? 'selected' : ''}>${esc(P.loraName(i.t))}</option>`).join('')}</select></div>`;
+    }
+    const vals = cmpOptions(d.axis).map(([v, l]) => {
+      const on = d.vals.some(x => x === v);
+      return `<button class="tgl ${on ? 'on' : ''}" data-cval="${esc(String(v))}" aria-pressed="${on}">${esc(l)}</button>`;
+    }).join('');
+    const seed = g.seed >= 0 ? `シード ${g.seed}（固定）` : 'シードは毎回ランダムに1つ選び、全部に同じものを使います';
+    const n = d.vals.length;
+    const slow = d.axis === 'model' && n > 1 ? '<p class="note">モデルの切り替えには 1 回ごとに少し時間がかかります。</p>' : '';
+    const last = S.cmp ? '<button class="link" id="cmpLast">前回の比較を見る</button>' : '';
+    return `<div class="tgls cmp-axes">${axes}</div>${extra}
+      <div class="field"><div class="lab">比べる値（${n} / 最大 ${CMP_MAX}）</div><div class="tgls cmp-vals">${vals}</div></div>
+      <p class="note">${esc(seed)}。それ以外は今の設定のまま、1 枚ずつ生成します。</p>${slow}
+      <div class="row"><button class="btn primary" id="cmpGo" ${n < 2 ? 'disabled' : ''}>${n} 通りを生成</button>${last}</div>`;
+  }
+  const cmpLabel = (axis, v, lora) => axis === 'model' ? shortModel(v) : axis === 'lora' ? `${P.loraName(lora)} ${P.fmtW(v)}` : axis === 'cfg' ? `CFG ${v}` : axis === 'steps' ? `${v} steps` : String(v);
+  async function startCmp() {
+    const d = cmpDraft, g = S.gen;
+    if (!buildPos()) { toast('ポジティブプロンプトが空です'); return; }
+    let vals = d.vals.slice();
+    if (d.axis === 'model') vals.sort((a, b) => (b === g.model) - (a === g.model)); // 今のモデルから始める
+    const seed = g.seed >= 0 ? g.seed : Math.floor(Math.random() * 4294967295);
+    const cmp = { id: 'c' + Date.now().toString(36), axis: d.axis, lora: d.lora, seed, at: Date.now(), items: [] };
+    $('#cmpGo').disabled = true;
+    try {
+      for (const v of vals) {
+        const label = cmpLabel(d.axis, v, d.lora);
+        const over = { batch_size: 1, seed, label: '比較：' + label };
+        if (d.axis === 'model') {
+          over.model = v;
+          if (!S.i2i && g.base === 'auto' && g.aspect !== 'custom') { const t = SIZE_TABLE[modelBase(v)] || SIZE_TABLE[512]; const wh = t[g.aspect] || t['2:3']; over.width = wh[0]; over.height = wh[1]; }
+        } else if (d.axis === 'lora') {
+          const pos = S.pos.map(i => (i.t === d.lora ? Object.assign({}, i, { w: v }) : i));
+          over.prompt = P.build(pos, S.opt); over.items = { pos, neg: S.neg };
+        } else if (d.axis === 'cfg') over.cfg_scale = v;
+        else if (d.axis === 'steps') over.steps = v;
+        else over.sampler_name = v;
+        const { id } = await submitBody(genBody(over));
+        cmp.items.push({ label, val: v, job: id, state: 'queued', rec: null });
+      }
+    } catch (e) {
+      toast('比較の生成を始められません：' + e.message, 4000);
+      if (!cmp.items.length) { renderCmp(); return; }
+    }
+    S.cmp = cmp; save('cmp', S.cmp);
+    cmpSetup = false; renderCmp(); renderQueue(); poll();
+  }
+  function cmpState(it) {
+    if (it.rec) return 'done';
+    const q = S.queue.find(x => x.id === it.job);
+    return q ? q.state : it.state;
+  }
+  function cmpResultHtml() {
+    const c = S.cmp, ax = (CMP_AXES.find(a => a[0] === c.axis) || [])[1] || '';
+    const done = c.items.filter(it => it.rec).length;
+    const cards = c.items.map((it, i) => {
+      const st = cmpState(it);
+      const q = S.queue.find(x => x.id === it.job);
+      const ph = st === 'running' ? `生成中 ${Math.round(((q && q.progress) || 0) * 100)}%` : st === 'queued' ? '待ち' : st === 'error' ? 'エラー' : st === 'interrupted' ? '中断' : '…';
+      const img = it.rec ? `<img src="${esc(Api.imageUrl(it.rec.file, false))}" data-ci="${i}" alt="${esc(it.label)}" loading="lazy">` : `<div class="cmp-ph ${st}">${ph}</div>`;
+      return `<figure class="cmp-card">${img}<figcaption><b>${esc(it.label)}</b>${it.rec ? `<button class="btn sm" data-cuse="${i}">この設定にする</button>` : ''}</figcaption></figure>`;
+    }).join('');
+    return `<div class="cmp-h"><span><b>${esc(ax)}</b> を比較　シード ${c.seed}　${done} / ${c.items.length} 枚</span><button class="btn sm" id="cmpNew">条件を変える</button></div>
+      <div class="cmp-grid">${cards}</div>`;
+  }
+  const fetchedCmp = new Set();
+  function cmpFetchMissing() {
+    if (!S.cmp || !S.online) return;
+    S.cmp.items.forEach(it => {
+      if (it.rec || fetchedCmp.has(it.job) || S.queue.some(x => x.id === it.job) || S.jobs.includes(it.job)) return;
+      fetchedCmp.add(it.job);
+      Api.job(it.job).then(j => { if (j) cmpJob(Object.assign({ id: it.job }, j)); }).catch(() => { it.state = 'error'; save('cmp', S.cmp); });
+    });
+  }
+  // ジョブが終わったら比較の表に入れる
+  function cmpJob(j) {
+    if (!S.cmp) return false;
+    const it = S.cmp.items.find(x => x.job === j.id); if (!it) return false;
+    it.state = j.state; if (j.results && j.results.length) it.rec = j.results[0];
+    save('cmp', S.cmp);
+    const left = S.cmp.items.filter(x => !x.rec && !['error', 'interrupted'].includes(x.state)).length;
+    if ($('#dlgCmp').open) { if (!cmpSetup) renderCmp(); }
+    else if (!left) toast('比較の生成が終わりました', 6000, { label: '比較を見る', fn: () => { cmpSetup = false; renderCmp(); $('#dlgCmp').showModal(); } });
+    return true;
+  }
+  function useCmp(i) {
+    const c = S.cmp, it = c.items[i]; if (!it) return;
+    if (c.axis === 'model') setGen('model', it.val);
+    else if (c.axis === 'lora') { const l = S.pos.find(x => x.t === c.lora); if (l) { l.w = it.val; renderPrompt(); } toast(`${P.loraName(c.lora)} を ${P.fmtW(it.val)} にしました`); }
+    else { setGen(c.axis === 'sampler' ? 'sampler' : c.axis, it.val); toast(`${it.label} にしました`); }
+    $('#dlgCmp').close();
+  }
+  $('#cmpBody').addEventListener('click', e => {
+    const ax = e.target.closest('[data-cax]');
+    if (ax) { cmpDraft.axis = ax.dataset.cax; cmpDraft.vals = cmpDefaults(cmpDraft.axis); renderCmp(); return; }
+    const cv = e.target.closest('[data-cval]');
+    if (cv) {
+      const opt = cmpOptions(cmpDraft.axis).find(o => String(o[0]) === cv.dataset.cval); if (!opt) return;
+      const v = opt[0], has = cmpDraft.vals.includes(v);
+      if (!has && cmpDraft.vals.length >= CMP_MAX) { toast(`比べられるのは ${CMP_MAX} 通りまでです`); return; }
+      cmpDraft.vals = has ? cmpDraft.vals.filter(x => x !== v) : cmpDraft.vals.concat([v]);
+      const order = cmpOptions(cmpDraft.axis).map(o => o[0]);
+      cmpDraft.vals.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      renderCmp(); return;
+    }
+    if (e.target.closest('#cmpGo')) { startCmp(); return; }
+    if (e.target.closest('#cmpLast')) { cmpSetup = false; renderCmp(); return; }
+    if (e.target.closest('#cmpNew')) { cmpSetup = true; renderCmp(); return; }
+    const u = e.target.closest('[data-cuse]');
+    if (u) { useCmp(+u.dataset.cuse); return; }
+    const im = e.target.closest('[data-ci]');
+    if (im) {
+      const list = S.cmp.items.filter(x => x.rec), idx = list.indexOf(S.cmp.items[+im.dataset.ci]);
+      openViewer(list.map(x => x.rec), Math.max(0, idx));
+    }
+  });
+  $('#cmpBody').addEventListener('change', e => { if (e.target.id === 'cmpLora') { cmpDraft.lora = e.target.value; } });
+  document.addEventListener('click', e => { if (e.target.closest('[data-cmp-open]')) openCmp(); });
+
   function setProg(pct, text) {
     $$('[data-progress]').forEach(el => { el.hidden = false; if (pct != null) el.querySelector('.bar i').style.width = pct + '%'; });
     $$('[data-progress] .prog-t, [data-progtext]').forEach(el => { el.textContent = text; });
@@ -966,6 +1273,11 @@
     tick();
   }
   function jobFinished(j) {
+    if (cmpJob(j)) {
+      if (j.results && j.results.length) { S.lastSeed = j.results[0].seed; save('lastSeed', S.lastSeed); S.galLoaded = false; }
+      if (j.state === 'error') toast('比較の 1 枚が失敗しました：' + (j.error || ''), 4000);
+      return;
+    }
     if (j.results && j.results.length) {
       S.lastResults = j.results; renderResults();
       S.lastSeed = j.results[0].seed; save('lastSeed', S.lastSeed);
@@ -985,25 +1297,39 @@
     } else if (waiting.length) setProg(0, '開始待ち…');
     else endProgressUI();
     $$('[data-queue]').forEach(el => {
-      el.hidden = !waiting.length;
-      el.textContent = `予約 ${waiting.length} 件`;
+      el.hidden = !waiting.length && !S.pending.length;
+      el.textContent = [waiting.length ? `予約 ${waiting.length} 件` : '', S.pending.length ? `未送信 ${S.pending.length} 件` : ''].filter(Boolean).join('・');
     });
+    if ($('#dlgCmp').open && S.cmp && !cmpSetup) renderCmp();
     syncGenButtons();
     if ($('#dlgQueue').open) renderQueueList();
   }
   function renderQueueList() {
+    const pend = S.pending.map(p => `<div class="qitem pending">
+        <span class="qs">未送信</span>
+        <span class="qp" title="${esc(p.body.prompt || '')}">${p.body.label ? `<b>${esc(p.body.label)}</b> ` : ''}${esc(p.body.prompt || '—')}</span>
+        <span class="qn">${p.body.batch_size || 1} 枚</span>
+        <button class="btn sm danger" data-pcancel="${esc(p.id)}">取り消す</button>
+      </div>`).join('');
+    $('#queuePend').innerHTML = pend ? `<p class="note">ホストにつながったら、この端末から順に送ります。</p>${pend}${offlineMsg ? '' : '<div class="row"><button class="btn sm primary" id="pendSend">今すぐ送る</button></div>'}` : '';
     const items = S.queue.slice().reverse();
     const st = j => (j.state === 'running' ? `生成中 ${Math.round((j.progress || 0) * 100)}%` : j.state === 'queued' ? '待ち'
       : j.state === 'done' ? '完了' : j.state === 'error' ? 'エラー' : '中断');
+    const none = !items.length && !S.pending.length;
     $('#queueList').innerHTML = items.length ? items.map(j => `<div class="qitem ${j.state}">
         <span class="qs">${st(j)}</span>
-        <span class="qp" title="${esc(j.prompt || '')}">${j.i2i ? '<b>画像から</b> ' : ''}${esc(j.prompt || '—')}</span>
+        <span class="qp" title="${esc(j.prompt || '')}">${j.label ? `<b>${esc(j.label)}</b> ` : ''}${j.i2i ? '<b>画像から</b> ' : ''}${esc(j.prompt || '—')}</span>
         <span class="qn">${j.count || 1} 枚${S.jobs.includes(j.id) || FINISHED.includes(j.state) ? '' : '・他の端末'}</span>
         ${FINISHED.includes(j.state) ? '' : `<button class="btn sm danger" data-qcancel="${esc(j.id)}">${j.state === 'running' ? '中断' : '取り消す'}</button>`}
-      </div>`).join('') : '<p class="empty">予約はありません。</p>';
+      </div>`).join('') : none ? '<p class="empty">予約はありません。</p>' : '';
     $('#queueClear').hidden = !S.queue.some(j => j.state === 'queued');
   }
   function openQueue() { renderQueueList(); if (!$('#dlgQueue').open) $('#dlgQueue').showModal(); }
+  $('#queuePend').addEventListener('click', e => {
+    const b = e.target.closest('[data-pcancel]');
+    if (b) { S.pending = S.pending.filter(p => p.id !== b.dataset.pcancel); save('pending', S.pending); renderQueue(); renderQueueList(); return; }
+    if (e.target.closest('#pendSend')) flushPending().then(renderQueueList);
+  });
   $('#queueList').addEventListener('click', async e => {
     const b = e.target.closest('[data-qcancel]'); if (!b) return;
     b.disabled = true;
@@ -1200,14 +1526,14 @@
     if (S.info && S.info.host_local) { Api.openUrl(url).catch(() => window.open(url, '_blank', 'noopener')); return; }
     window.open(url, '_blank', 'noopener');
   }
-  const modelFamily = m => {
+  function modelFamily(m) {
     m = (m || '').toLowerCase();
     if (/pony/.test(m)) return 'Pony';
     if (/illustrious|noob|ilxl/.test(m)) return 'Illustrious';
     if (/flux/.test(m)) return 'Flux';
     if (/xl/.test(m)) return 'SDXL';
     return 'SD 1.5';
-  };
+  }
   function baseFits(base, fam) {
     const b = (base || '').toLowerCase();
     if (fam === 'Pony') return /pony/.test(b);
@@ -1629,6 +1955,27 @@
     }
   });
 
+  $('#negsets').addEventListener('click', e => {
+    const d = e.target.closest('[data-delneg]');
+    if (d) { S.lib.negsets = S.lib.negsets.filter(x => x.id !== d.dataset.delneg); libChanged(); renderNegsets(); toast('セットを削除しました'); return; }
+    const b = e.target.closest('[data-negset]');
+    if (b) { const x = negsetById(b.dataset.negset); if (x) applyNegset(x); return; }
+    if (e.target.closest('#negSave')) {
+      if (!S.neg.length) { toast('ネガティブが空です'); return; }
+      openPick('ネガティブをセットとして保存', '<form class="row" id="nsForm"><input class="input" id="nsName" placeholder="セットの名前（例：実写用）" required><button class="btn primary" type="submit">保存</button></form>', () => false);
+      $('#nsForm').addEventListener('submit', ev => {
+        ev.preventDefault();
+        const name = $('#nsName').value.trim(); if (!name) return;
+        const old = S.lib.negsets.find(x => x.name === name);
+        const neg = S.neg.map(x => Object.assign({}, x));
+        if (old) old.neg = neg; else S.lib.negsets.push({ id: 'n' + Date.now().toString(36), name, neg });
+        libChanged(); renderNegsets(); $('#dlgPick').close(); toast(old ? `「${name}」を上書きしました` : `「${name}」を保存しました`);
+      });
+      setTimeout(() => $('#nsName').focus(), 30);
+    }
+  });
+  $('#negsets').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-negset]')) e.target.click(); });
+
   // 読み込み
   function openImport() { $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg(); $('#impNew').innerHTML = ''; $('#dlgImport').showModal(); }
   // WebUI の「PNG Info」形式（本文 / Negative prompt: / Steps: …）を分ける
@@ -1807,7 +2154,7 @@
   $('#optSort').checked = S.opt.sort; $('#optUnderscore').checked = S.opt.underscore; $('#optBreak').checked = S.opt.brk;
   $('#app').classList.toggle('blur', !!S.prefs.blur);
   $('#enToggle').setAttribute('aria-pressed', String(!!S.prefs.en));
-  renderPresets(); renderHint(); renderPalette(); renderPrompt(); setView('tags'); showOffline(null);
+  renderPresets(); renderHint(); renderPalette(); renderPrompt(); setView('tags'); showOffline(null); renderQueue();
   bootDict();
   if (Api.isAndroid && !Api.configured()) setTimeout(openSettings, 300);
   connect();
