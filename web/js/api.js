@@ -67,11 +67,17 @@
     return `${b}/img/${encodeURIComponent(file)}${qs ? '?' + qs : ''}`;
   }
 
+  function catalogImageUrl(name) {
+    const b = base() || '';
+    return `${b}/api/catalog/img/${encodeURIComponent(name)}${conn.key ? '?k=' + encodeURIComponent(conn.key) : ''}`;
+  }
+
   window.Api = {
-    isAndroid, servedByHost, configured, setConn, normalizeBase, ApiError, imageUrl,
+    isAndroid, servedByHost, configured, setConn, normalizeBase, ApiError, imageUrl, catalogImageUrl,
     get conn() { return Object.assign({}, conn); },
     ping: () => req('/api/ping', { timeout: 6000 }),
     info: () => req('/api/info', { timeout: 20000 }),
+    catalog: () => req('/api/catalog', { timeout: 30000 }),
     loras: refresh => req('/api/loras' + (refresh ? '?refresh=1' : ''), { timeout: 30000 }),
     generate: params => req('/api/generate', { method: 'POST', body: params }),
     job: id => req('/api/jobs/' + encodeURIComponent(id), { timeout: 10000 }),

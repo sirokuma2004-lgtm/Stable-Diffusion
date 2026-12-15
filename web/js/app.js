@@ -56,6 +56,7 @@
   function fixLib() {
     if (!S.lib.models || typeof S.lib.models !== 'object' || Array.isArray(S.lib.models)) S.lib.models = {};
     if (!Array.isArray(S.lib.negsets)) S.lib.negsets = [];
+    if (!S.lib.notes || typeof S.lib.notes !== 'object' || Array.isArray(S.lib.notes)) S.lib.notes = {};
   }
   function persistPrompt() { save('pos', S.pos); save('neg', S.neg); }
 
@@ -480,7 +481,7 @@
     try {
       const remote = await Api.library();
       if (remote && remote.updated > S.lib.updated) {
-        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [] }, remote);
+        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], notes: {} }, remote);
         if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
         fixLib(); renderNegsets();
         P.setHidden(S.lib.hidden);
@@ -685,7 +686,7 @@
       if (info.forge.ok) {
         setConnPill('ok', info.host_local ? 'このPC・Forge 接続中' : 'ホスト・Forge 接続中');
         showOffline(null);
-        flushPending();
+        flushPending(); loadCatalog();
       } else {
         setConnPill('warn', 'Forge が応答しません');
         showOffline(`ホストには接続できましたが、Forge（${info.forge.url}）が応答しません。Forge を --api 付きで起動してください。`);
@@ -723,7 +724,7 @@
     if (!S.gen.model || (models.length && !models.includes(S.gen.model))) S.gen.model = info.current_model || models[0] || S.gen.model;
     const g = S.gen, [w, h] = curSize();
     const loras = S.pos.filter(P.isLora);
-    const model = `<div class="field"><label>モデル</label><select class="input" data-g="model" aria-label="モデル">${models.length ? opts(models, g.model) : `<option>${esc(g.model || '（未取得）')}</option>`}</select></div>`;
+    const model = modelCardHtml(dock);
     const lora = dock
       ? `<button class="btn sm" data-act="lora">LoRA${loras.length ? ` ${loras.length} 個` : ' を追加'}</button>`
       : `<div class="field"><div class="lab">LoRA</div><div class="lora-row">${loras.map(i => chipHtml(i, 'pos')).join('')}<button class="btn sm" data-act="lora">＋ LoRA</button></div></div>`;
@@ -938,6 +939,7 @@
     if (act) {
       const k = act.dataset.act;
       if (k === 'lora') openLora(false);
+      else if (k === 'model') openModel();
       else if (k === 'seedRandom') setGen('seed', -1);
       else if (k === 'seedLast') { if (S.lastSeed == null) toast('まだ生成していません'); else { setGen('seed', S.lastSeed); toast(`シード ${S.lastSeed} を使います`); } }
       else if (k === 'retry') connect();
@@ -1433,7 +1435,76 @@
   }
   function resetDel() { delArmed = null; $('#vDelete').textContent = '削除'; }
 
-  // ── LoRA ──
+  // ── モデル・LoRA の作例と一言 ──
+  // 作例は自分で生成した画像（お気に入り優先）、無ければ Civitai の作例。一言は自分で書き換えられる
+  let CATALOG = null, catAt = 0, catTimer = null;
+  async function loadCatalog(force) {
+    if (!S.online || (!force && CATALOG && Date.now() - catAt < 60000)) return;
+    clearTimeout(catTimer);
+    try { CATALOG = await Api.catalog(); catAt = Date.now(); } catch (e) { return; }
+    const card = $('#genMain [data-act="model"]');
+    if (!card || card.dataset.sig !== catSig(S.gen.model)) renderGen();
+    renderModelItems(); renderLoraItems();
+    if (CATALOG.busy) catTimer = setTimeout(() => loadCatalog(true), 5000);
+  }
+  const catEntry = (kind, name) => (CATALOG && CATALOG[kind === 'm' ? 'models' : 'loras'][name]) || {};
+  const noteKey = (kind, name) => kind + ':' + (kind === 'm' ? String(name || '').replace(/\s*\[[0-9a-f]+\]$/i, '') : name);
+  const catSig = m => JSON.stringify([catEntry('m', m), S.lib.notes[noteKey('m', m)] || '']);
+  function thumbHtml(e, name) {
+    const src = e.own ? Api.imageUrl(e.own, true) : e.img ? Api.catalogImageUrl(e.img) : '';
+    const blur = S.prefs.blur && (e.own || e.nsfw) ? ' class="nsfw"' : '';
+    return `<span class="pk-th">${src ? `<img src="${esc(src)}" alt="" loading="lazy"${blur}>` : `<i>${esc((shortModel(name) || '?').slice(0, 1).toUpperCase())}</i>`}</span>`;
+  }
+  const MODEL_WORDS = [[/^anime$/, 'アニメ調'], [/^(photorealistic|realistic|photorealism|photography)$/, '実写'], [/^semi-?realistic$/, 'セミリアル'],
+    [/^2\.5d$/, '2.5D'], [/^3d$/, '3D'], [/^cartoon$/, 'カートゥーン'], [/^manga$/, '漫画風'], [/^illustration$/, 'イラスト'], [/^fantasy$/, 'ファンタジー'],
+    [/^(painting|oil painting)$/, '絵画風'], [/^watercolor$/, '水彩'], [/^pixel ?art$/, 'ドット絵'], [/^(cute|kawaii)$/, 'かわいい系'], [/^furry$/, 'ケモノ'],
+    [/^(portraits?)$/, '人物'], [/^landscapes?$/, '風景'], [/^(hentai|nsfw|sexy)$/, '成人向け']];
+  const FAMILY_LINE = { Pony: 'Pony 系。score タグで質を上げる', Illustrious: 'アニメ調に強い Illustrious 系', SDXL: 'SDXL 系の汎用モデル', Flux: '文章で指示できる Flux 系', 'SD 1.5': '軽くて速い SD 1.5 系' };
+  function wordsOf(tags, table) {
+    const out = [];
+    (tags || []).forEach(t => { const hit = table.find(([re]) => re.test(t)); if (hit && !out.includes(hit[1])) out.push(hit[1]); });
+    return out;
+  }
+  function autoModelLine(m, e) {
+    const w = wordsOf(e.ctags, MODEL_WORDS);
+    if (!w.length) { const n = String(m).toLowerCase(); if (/real|photo/.test(n)) w.push('実写'); else if (/anime|animagine|toon/.test(n)) w.push('アニメ調'); }
+    return w.length ? w.slice(0, 3).join('・') : FAMILY_LINE[modelFamily(m)];
+  }
+  const LORA_KINDS = [[/^character$/, 'キャラ'], [/^(style|art style)$/, '画風'], [/^clothing$/, '衣装'], [/^(poses?)$/, 'ポーズ'], [/^background$/, '背景'],
+    [/^objects?$/, '小物'], [/^concept$/, 'コンセプト'], [/^(tool|detail|slider)$/, '仕上げ調整']];
+  const GENERIC = new Set(['1girl', '1boy', 'solo', 'looking at viewer', 'simple background', 'white background', 'smile', 'open mouth', 'closed mouth', 'blush',
+    'long hair', 'short hair', 'breasts', 'upper body', 'full body', 'standing', 'multiple girls', '2girls', 'monochrome', 'greyscale', 'masterpiece', 'best quality', 'outdoors', 'indoors']);
+  function autoLoraLine(name, e) {
+    let kind = wordsOf(e.ctags, LORA_KINDS)[0] || '';
+    if (!kind && /detail|tweak|slider/i.test(name)) kind = '描き込みの細かさを調整';
+    const tags = (e.ttags || []).filter(t => !GENERIC.has(t) && t !== (e.trig || '').toLowerCase()).map(t => P.jaLabel(t)).filter(Boolean).slice(0, 3);
+    return kind && tags.length ? `${kind}：${tags.join('・')}` : kind || tags.join('・');
+  }
+  const lineOf = (kind, name) => S.lib.notes[noteKey(kind, name)] || (kind === 'm' ? autoModelLine(name, catEntry('m', name)) : autoLoraLine(name, catEntry('l', name)));
+  function modelCardHtml(dock) {
+    const m = S.gen.model, e = catEntry('m', m), name = m ? shortModel(m) : '（未取得）';
+    if (dock) return `<button class="mcard mini" data-act="model" data-sig="${esc(catSig(m))}" title="モデルを変える">${thumbHtml(e, m)}<span class="pk-n">${esc(name)}</span></button>`;
+    return `<div class="field"><div class="lab">モデル</div><button class="mcard" data-act="model" data-sig="${esc(catSig(m))}">${thumbHtml(e, m)}<span class="pk-b"><span class="pk-n">${esc(name)}</span>`
+      + `<span class="pk-l"><span class="badge">${esc(e.base || modelFamily(m))}</span>${esc(lineOf('m', m))}</span></span><span class="mc-go">変える</span></button></div>`;
+  }
+  function pickHtml(kind, name, { on, dim, state, attr }) {
+    const e = catEntry(kind, name), label = kind === 'm' ? shortModel(name) : name;
+    const base = e.base || (kind === 'm' ? modelFamily(name) : '');
+    return `<div class="pk ${on ? 'on' : ''} ${dim ? 'dim' : ''}"><button class="pk-main" ${attr}="${esc(name)}">${thumbHtml(e, label)}<span class="pk-b">`
+      + `<span class="pk-n">${esc(label)}</span><span class="pk-l">${base ? `<span class="badge">${esc(base)}</span>` : ''}${esc(lineOf(kind, name))}</span>${state ? `<span class="pk-s">${state}</span>` : ''}</span></button>`
+      + `<button class="icon-btn pk-ed" data-note="${esc(noteKey(kind, name))}" data-auto="${esc(kind === 'm' ? autoModelLine(name, e) : autoLoraLine(name, e))}" title="一言を書き換える" aria-label="一言を書き換える">✎</button></div>`;
+  }
+  function openModel() {
+    const models = (S.info && S.info.models) || [];
+    if (!models.length) { toast(S.online ? 'Forge からモデルの一覧を取得できていません' : 'ホストPCに接続するとモデルを選べます'); return; }
+    if (!$('#dlgModel').open) $('#dlgModel').showModal();
+    renderModelItems(); loadCatalog();
+  }
+  function renderModelItems() {
+    if (!$('#dlgModel').open || $('#modelItems .pk-in')) return;
+    const models = (S.info && S.info.models) || [];
+    $('#modelItems').innerHTML = models.map(m => pickHtml('m', m, { on: m === S.gen.model, state: m === S.gen.model ? '使用中' : '', attr: 'data-model' })).join('');
+  }
   async function openLora(refresh) {
     if (!$('#dlgLora').open) $('#dlgLora').showModal();
     if (!S.online) { $('#loraItems').innerHTML = '<p class="empty">ホストPCに接続すると LoRA の一覧を読み込めます。</p>'; return; }
@@ -1441,17 +1512,47 @@
       $('#loraItems').innerHTML = '<p class="empty">読み込み中…</p>';
       try { S.loras = (await Api.loras(refresh)).items; } catch (e) { $('#loraItems').innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
     }
-    renderLoraItems();
+    renderLoraItems(); loadCatalog(refresh);
   }
   function renderLoraItems() {
-    if (!$('#dlgLora').open) return;
+    if (!$('#dlgLora').open || !S.loras || $('#loraItems .pk-in')) return;
     const q = $('#loraSearch').value.trim().toLowerCase();
-    const active = new Set(S.pos.filter(P.isLora).map(i => P.loraName(i.t)));
-    const list = (S.loras || []).filter(l => !q || l.name.toLowerCase().includes(q) || (l.alias || '').toLowerCase().includes(q));
+    const active = new Map(S.pos.filter(P.isLora).map(i => [P.loraName(i.t), i.w == null ? 1 : i.w]));
+    const fam = modelFamily(S.gen.model);
+    const fits = l => { const b = catEntry('l', l.name).base; return !b || baseFits(b, fam); };
+    const list = S.loras.filter(l => !q || l.name.toLowerCase().includes(q) || (l.alias || '').toLowerCase().includes(q) || lineOf('l', l.name).toLowerCase().includes(q))
+      .map(l => [l, fits(l)]).sort((a, b) => b[1] - a[1]);
     $('#loraItems').innerHTML = list.length
-      ? list.map(l => `<button class="lora-item" data-lora="${esc(l.name)}"><span class="nm">${esc(l.name)}</span>${active.has(l.name) ? '<span class="on">追加済み（押すと外す）</span>' : ''}</button>`).join('')
+      ? list.map(([l, fit]) => pickHtml('l', l.name, {
+        on: active.has(l.name), dim: !fit, attr: 'data-lora',
+        state: active.has(l.name) ? `追加済み ${P.fmtW(active.get(l.name))}・押すと外す` : fit ? '' : '今のモデルには合わないかも',
+      })).join('')
       : '<p class="empty">LoRA が見つかりません。</p>';
   }
+  // 一言の書き換え（空にすると自動に戻る）
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-note]'); if (!b) return;
+    const pk = b.closest('.pk'), cur = S.lib.notes[b.dataset.note] || b.dataset.auto || '';
+    if (pk.querySelector('.pk-in')) return;
+    const inp = document.createElement('input');
+    Object.assign(inp, { className: 'input pk-in', value: cur, placeholder: '特徴をひとこと（空で自動に戻す）', maxLength: 40 });
+    inp.dataset.notein = b.dataset.note; inp.dataset.auto = b.dataset.auto || '';
+    pk.append(inp); inp.focus(); inp.select();
+  });
+  function saveNote(inp) {
+    if (inp.dataset.done) return;
+    inp.dataset.done = '1';
+    const v = inp.value.trim(), k = inp.dataset.notein;
+    if (!v || v === inp.dataset.auto) delete S.lib.notes[k]; else S.lib.notes[k] = v;
+    inp.remove();
+    libChanged(); renderGen(); renderModelItems(); renderLoraItems();
+  }
+  document.addEventListener('keydown', e => {
+    if (!e.target.matches('.pk-in')) return;
+    if (e.key === 'Enter') { e.preventDefault(); saveNote(e.target); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.value = S.lib.notes[e.target.dataset.notein] || e.target.dataset.auto; saveNote(e.target); }
+  });
+  document.addEventListener('focusout', e => { if (e.target.matches('.pk-in')) saveNote(e.target); });
 
   // ── 読み込み・まとめて登録 ──
   function renderImportNew(tags) {
@@ -1970,8 +2071,16 @@
     const b = e.target.closest('[data-lora]'); if (!b) return;
     const t = `<lora:${b.dataset.lora}>`;
     if (S.pos.some(x => x.t === t)) S.pos = S.pos.filter(x => x.t !== t);
-    else S.pos.push({ t, w: 0.8 });
+    else {
+      S.pos.push({ t, w: 0.8 });
+      const trig = catEntry('l', b.dataset.lora).trig;
+      if (trig && !S.pos.some(x => x.t.toLowerCase() === trig.toLowerCase())) { S.pos.push({ t: trig }); toast(`呼び出しワード「${trig}」も入れました`, 3000); }
+    }
     renderPrompt(); renderLoraItems();
+  });
+  $('#modelItems').addEventListener('click', e => {
+    const b = e.target.closest('[data-model]'); if (!b) return;
+    $('#dlgModel').close(); setGen('model', b.dataset.model);
   });
   $('#btnAdv').addEventListener('click', () => { renderGen(); $('#dlgAdv').showModal(); });
 

@@ -348,11 +348,28 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .addr .lbl { font-size: 11px; padding: 1px 7px; border-radius: 4px; background: var(--panel3); color: var(--fg2); }
 .addr .lbl.ts { background: var(--accent-soft); color: var(--accent); }
 .path { word-break: break-all; font-size: 12px; background: var(--panel2); padding: 4px 8px; border-radius: 6px; flex: 1; }
-.lora-items { display: flex; flex-direction: column; gap: 4px; max-height: 55vh; overflow: auto; }
-.lora-item { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--panel2); border-radius: 8px; padding: 9px 10px; text-align: left; }
-.lora-item:hover { border-color: var(--lora); }
-.lora-item .nm { font-family: var(--f-mono); font-size: 12.5px; word-break: break-all; }
-.lora-item .on { margin-left: auto; font-size: 11px; color: var(--lora); white-space: nowrap; }
+/* モデル・LoRA の一覧（作例サムネと一言） */
+.pk-items { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
+.pk { display: flex; flex-wrap: wrap; align-items: stretch; border: 1px solid var(--line); background: var(--panel2); border-radius: 10px; }
+.pk.on { border-color: var(--lora); background: var(--lora-soft); }
+.pk.dim .pk-main { opacity: .5; }
+.pk-main, .mcard { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 7px 8px; text-align: left; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.pk-th { flex: 0 0 auto; width: 52px; height: 52px; border-radius: 8px; overflow: hidden; background: var(--line); display: grid; place-items: center; }
+.pk-th img { width: 100%; height: 100%; object-fit: cover; }
+.pk-th img.nsfw { filter: blur(8px); }
+.pk-th i { font-style: normal; font-weight: 700; color: var(--fg2); font-size: 18px; }
+.pk-b { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.pk-n { font-family: var(--f-mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-l { font-size: 12.5px; color: var(--fg2); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pk-s { font-size: 11px; color: var(--lora); }
+.pk.dim .pk-s { color: var(--fg2); }
+.pk-ed { align-self: center; margin-right: 4px; }
+.pk-in { flex: 1 0 calc(100% - 16px); margin: 0 8px 8px; font-size: 13px; padding: 6px 8px; }
+.mcard { border: 1px solid var(--line); background: var(--panel2); border-radius: 10px; }
+.mcard:hover, .pk-main:hover { border-color: var(--lora); }
+.mcard .mc-go { font-size: 12px; color: var(--accent); white-space: nowrap; }
+.mcard.mini { flex: 0 1 auto; padding: 3px 10px 3px 3px; gap: 8px; max-width: 240px; }
+.mcard.mini .pk-th { width: 30px; height: 30px; border-radius: 6px; }
 /* image → prompt / LoRA */
 .dlg.wide { width: min(760px, calc(100vw - 24px)); }
 .im-pick { display: flex; gap: 14px; align-items: center; }

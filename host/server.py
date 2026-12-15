@@ -201,11 +201,19 @@ class Forge:
                 pass
             self._cache.pop("loras", None)
 
+            self._cache.pop("loras_raw", None)
+
         def fetch():
-            items = self.call("/sdapi/v1/loras", timeout=30) or []
-            res = [{"name": i.get("name"), "alias": i.get("alias") or ""} for i in items if i.get("name")]
+            res = [{"name": i.get("name"), "alias": i.get("alias") or ""} for i in self.loras_raw() if i.get("name")]
             return sorted(res, key=lambda x: x["name"].lower())
         return self.cached("loras", fetch, ttl=300)
+
+    def loras_raw(self) -> list:
+        """LoRA の一覧（ファイルの場所と学習時のメタデータつき）"""
+        return self.cached("loras_raw", lambda: self.call("/sdapi/v1/loras", timeout=30) or [], ttl=300)
+
+    def models_raw(self) -> list:
+        return self.cached("models_raw", lambda: self.call("/sdapi/v1/sd-models") or [], ttl=300)
 
 
 # ─────────────────────────── 履歴 ───────────────────────────
@@ -743,6 +751,221 @@ class Civitai:
         return {"items": items}
 
 
+
+# ─────────────────────────── モデル・LoRA の作例と特徴 ───────────────────────────
+
+def file_sha256(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def strip_hash(title: str) -> str:
+    return re.sub(r"\s*\[[0-9a-fA-F]+\]$", "", title or "")
+
+
+LORA_IN_PROMPT = re.compile(r"<lora:([^:>]+)", re.I)
+
+
+class Catalog:
+    """モデルと LoRA ごとに、作例のサムネイルと、特徴を短く言うための材料を集める。
+    作例は自分で生成した画像（お気に入り優先）を使い、無ければ Civitai の作例を使う。
+    材料は Civitai のタグ・ベースモデルと、LoRA の学習タグ（ファイルのメタデータ）"""
+
+    RETRY = 6 * 3600
+
+    def __init__(self, forge: Forge, history: History, civitai: Civitai):
+        self.forge, self.history, self.civitai = forge, history, civitai
+        self.dir = data_dir() / "catalog"
+        self.dir.mkdir(exist_ok=True)
+        self.path = data_dir() / "catalog.json"
+        self.lock = threading.Lock()
+        self.busy = False
+        self._own: tuple[float, dict] = (-1, {})
+        try:
+            self.data = json.loads(self.path.read_text("utf-8"))
+        except Exception:
+            self.data = {}
+        for k in ("models", "loras", "hashes"):
+            self.data.setdefault(k, {})
+
+    def _save(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False), "utf-8")
+        tmp.replace(self.path)
+
+    # ── 自分で生成した画像 ──
+    def own_images(self) -> dict:
+        try:
+            mt = self.history.index.stat().st_mtime
+        except OSError:
+            return {}
+        if self._own[0] == mt:
+            return self._own[1]
+        with self.history.lock:
+            recs = self.history._read()
+        out: dict[str, str] = {}
+        for fav in (True, False):
+            for r in reversed(recs):
+                if bool(r.get("fav")) != fav or not r.get("file"):
+                    continue
+                keys = ["m:" + strip_hash(r.get("model") or "")] + ["l:" + n for n in LORA_IN_PROMPT.findall(r.get("prompt") or "")]
+                for k in keys:
+                    if k not in out and (self.history.cfg.output_dir / r["file"]).exists():
+                        out[k] = r["file"]
+        self._own = (mt, out)
+        return out
+
+    # ── 一覧 ──
+    def snapshot(self) -> dict:
+        try:
+            models = [m for m in self.forge.models_raw() if m.get("title")]
+            loras = [l for l in self.forge.loras_raw() if l.get("name")]
+        except ForgeError:
+            models, loras = [], []
+        own = self.own_images()
+        now = time.time()
+        todo = []
+        for kind, items, key in (("models", models, "title"), ("loras", loras, "name")):
+            for it in items:
+                e = self.data[kind].get(it[key])
+                if not e or (not e.get("ok") and now - e.get("tried", 0) > self.RETRY):
+                    todo.append((kind, it))
+        if todo and not self.busy:
+            self.busy = True
+            threading.Thread(target=self._work, args=(todo,), daemon=True).start()
+
+        def view(kind, name, own_key):
+            e = dict(self.data[kind].get(name) or {})
+            e.pop("ok", None), e.pop("tried", None)
+            if own.get(own_key):
+                e["own"] = own[own_key]
+            return e
+        return {
+            "models": {m["title"]: view("models", m["title"], "m:" + strip_hash(m["title"])) for m in models},
+            "loras": {l["name"]: view("loras", l["name"], "l:" + l["name"]) for l in loras},
+            "busy": self.busy,
+        }
+
+    def image(self, name: str) -> Path | None:
+        if not re.fullmatch(r"[0-9a-f]{16}\.(jpg|webp|png)", name):
+            return None
+        p = self.dir / name
+        return p if p.is_file() else None
+
+    # ── 裏で調べる ──
+    def _work(self, todo: list):
+        try:
+            for kind, it in todo:
+                name = it["title"] if kind == "models" else it["name"]
+                try:
+                    e = self._lookup(kind, it)
+                except Exception:  # noqa: BLE001
+                    log.exception("カタログを作れませんでした: %s", name)
+                    e = {"ok": False}
+                e["tried"] = time.time()
+                with self.lock:
+                    self.data[kind][name] = e
+                    self._save()
+        finally:
+            self.busy = False
+
+    def _hash(self, it: dict) -> str:
+        if it.get("sha256"):
+            return it["sha256"]
+        p = Path(it.get("filename") or it.get("path") or "")
+        if not p.is_file():
+            return it.get("hash") or ""
+        st = p.stat()
+        sig = [st.st_size, int(st.st_mtime)]
+        hit = self.data["hashes"].get(str(p))
+        if hit and hit[:2] == sig:
+            return hit[2]
+        h = file_sha256(p)
+        with self.lock:
+            self.data["hashes"][str(p)] = sig + [h]
+        return h
+
+    @staticmethod
+    def _local(it: dict) -> dict:
+        """LoRA ファイルのメタデータから、ベースモデルと、よく学習されたタグ"""
+        md = it.get("metadata") or {}
+        out: dict = {}
+        arch = str(md.get("ss_base_model_version") or md.get("modelspec.architecture") or "").lower()
+        if "flux" in arch:
+            out["base"] = "Flux"
+        elif "xl" in arch:
+            out["base"] = "SDXL"
+        elif re.search(r"v1|sd1|sd_1", arch):
+            out["base"] = "SD 1.5"
+        freq = md.get("ss_tag_frequency")
+        if isinstance(freq, str):
+            try:
+                freq = json.loads(freq)
+            except json.JSONDecodeError:
+                freq = None
+        if isinstance(freq, dict):
+            total: dict[str, int] = {}
+            for d in freq.values():
+                if isinstance(d, dict):
+                    for t, n in d.items():
+                        t = str(t).strip().lower().replace("_", " ")
+                        if t and isinstance(n, (int, float)):
+                            total[t] = total.get(t, 0) + int(n)
+            out["ttags"] = [t for t, _ in sorted(total.items(), key=lambda x: -x[1])[:16]]
+        return out
+
+    def _lookup(self, kind: str, it: dict) -> dict:
+        e = self._local(it) if kind == "loras" else {}
+        e["ok"] = True
+        h = re.sub(r"[^0-9A-Fa-f]", "", self._hash(it))
+        if not h:
+            return e
+        try:
+            v = self.civitai._get(f"/api/v1/model-versions/by-hash/{h}")
+        except RuntimeError:
+            e["ok"] = False
+            return e
+        if not v:
+            return e
+        if v.get("baseModel"):
+            e["base"] = v["baseModel"]
+        words = [w.strip() for w in (v.get("trainedWords") or []) if w and len(w.strip()) <= 40]
+        if words and kind == "loras":
+            e["trig"] = words[0].strip(" ,")
+        try:
+            m = self.civitai._get(f"/api/v1/models/{v.get('modelId')}") or {}
+            e["ctags"] = [str(t).lower() for t in (m.get("tags") or [])][:12]
+        except RuntimeError:
+            pass
+        url, lvl = self.civitai._thumb(v.get("images"))
+        if url:
+            try:
+                e["img"] = self._download(url, h)
+                e["nsfw"] = lvl >= 4
+            except Exception:  # noqa: BLE001
+                log.warning("作例を取得できませんでした: %s", url)
+        return e
+
+    def _download(self, url: str, h: str) -> str:
+        url = re.sub(r"/width=\d+/", "/width=240/", url)
+        req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}/{VERSION}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read(8_000_000)
+        name = h.lower()[:16] + ".jpg"
+        if Image is not None:
+            import io
+            with Image.open(io.BytesIO(data)) as im:
+                im = im.convert("RGB")
+                im.thumbnail((240, 240))
+                im.save(self.dir / name, "JPEG", quality=82)
+        else:
+            (self.dir / name).write_bytes(data)
+        return name
+
 # ─────────────────────────── ネットワーク情報 ───────────────────────────
 
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
@@ -799,6 +1022,7 @@ class App:
         self.dicts = Dicts()
         self.tagger = tagger.Tagger(data_dir())
         self.civitai = Civitai()
+        self.catalog = Catalog(self.forge, self.history, self.civitai)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -942,10 +1166,15 @@ class Handler(BaseHTTPRequestHandler):
                 "models": forge.get("models", []), "samplers": forge.get("samplers", []),
                 "schedulers": forge.get("schedulers", []), "current_model": forge.get("current_model", ""),
                 "upscalers": forge.get("upscalers", []), "ad_models": forge.get("ad_models", []),
-                "features": ["queue", "hires", "adetailer", "img2img", "wildcard", "fav", "dict", "inspect", "civitai"],
+                "features": ["queue", "hires", "adetailer", "img2img", "wildcard", "fav", "dict", "inspect", "civitai", "catalog"],
             })
         if path == "/api/loras" and method == "GET":
             return self.send_json({"items": app.forge.loras(bool(q.get("refresh")))})
+        if path == "/api/catalog" and method == "GET":
+            return self.send_json(app.catalog.snapshot())
+        if path.startswith("/api/catalog/img/") and method == "GET":
+            p = app.catalog.image(path.rsplit("/", 1)[-1])
+            return self.send_file(p, "private, max-age=604800") if p else self.error(404, "見つかりません")
         if path == "/api/generate" and method == "POST":
             body = self.read_json()
             if not str(body.get("prompt", "")).strip():

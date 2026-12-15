@@ -207,11 +207,15 @@
 </dialog>
 
 <!-- LoRA -->
+<dialog id="dlgModel" class="dlg">
+  <form method="dialog" class="dlg-h"><h2>モデルを選ぶ</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <div class="dlg-b"><div id="modelItems" class="pk-items"></div></div>
+</dialog>
 <dialog id="dlgLora" class="dlg">
   <form method="dialog" class="dlg-h"><h2>LoRA を追加</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
   <div class="dlg-b">
-    <div class="row"><input id="loraSearch" class="input" type="search" placeholder="名前で検索" autocomplete="off"><button class="btn sm" id="loraRefresh">再読み込み</button></div>
-    <div id="loraItems" class="lora-items"></div>
+    <div class="row"><input id="loraSearch" class="input" type="search" placeholder="名前や特徴で検索" autocomplete="off"><button class="btn sm" id="loraRefresh">再読み込み</button></div>
+    <div id="loraItems" class="pk-items"></div>
   </div>
 </dialog>
 
