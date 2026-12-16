@@ -32,9 +32,8 @@
     pos: load('pos', null), neg: load('neg', null),
     opt: Object.assign({ sort: true, underscore: false, brk: false }, load('opt', {})),
     gen: Object.assign({}, GEN_DEFAULT, load('gen', {})),
-    lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [] }, load('lib', {})),
+    lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], favs: [] }, load('lib', {})),
     prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
-    recent: load('recent', []),
     edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {},
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
     jobs: load('jobs', []), queue: [], lastResults: [], i2i: load('i2i', null),
@@ -57,6 +56,7 @@
     if (!S.lib.models || typeof S.lib.models !== 'object' || Array.isArray(S.lib.models)) S.lib.models = {};
     if (!Array.isArray(S.lib.negsets)) S.lib.negsets = [];
     if (!S.lib.notes || typeof S.lib.notes !== 'object' || Array.isArray(S.lib.notes)) S.lib.notes = {};
+    if (!Array.isArray(S.lib.favs)) S.lib.favs = [];
   }
   function persistPrompt() { save('pos', S.pos); save('neg', S.neg); }
 
@@ -143,6 +143,7 @@
   // キャラクターは「作品」から選ぶので、カテゴリの列には出さない
   const visibleCats = () => CATS.filter(c => c.id !== 'character' && (S.prefs.adult || !c.adult));
   if (S.cat === 'character') S.cat = 'series';
+  if (S.cat === 'recent') S.cat = 'fav';
 
   // ── 画面切り替え ──
   function setView(v) {
@@ -170,7 +171,7 @@
   }
   function renderCats() {
     const on = id => (id === S.cat && !S.q.trim() ? 'on' : '');
-    let html = `<button class="cat fav ${on('recent')}" data-cat="recent">よく使う</button>`;
+    let html = `<button class="cat fav ${on('fav')}" data-cat="fav">★ お気に入り<span class="n">${S.lib.favs.length || ''}</span></button>`;
     html += visibleCats().map(c => {
       const n = countIn(c.id);
       return `<button class="cat ${on(c.id)} ${c.negative ? 'neg-cat' : ''}" data-cat="${esc(c.id)}">${esc(c.name)}<span class="n">${n || ''}</span></button>`;
@@ -194,7 +195,7 @@
     const neg = !q && catOf(S.cat) && catOf(S.cat).negative;
     const touch = matchMedia('(pointer: coarse)').matches;
     if (S.edit) {
-      $('#hint').innerHTML = `<span><b class="ed">整理中</b>：${touch ? 'タップ' : 'クリック'}したタグを一覧から消します</span><span>終わったら「整理」をもう一度押してください</span>`;
+      $('#hint').innerHTML = `<span><b class="ed">整理中</b>：${touch ? 'タップ' : 'クリック'}したタグを${S.cat === 'fav' && !S.q.trim() ? 'お気に入りから外します' : '一覧から消します'}</span><span>終わったら「整理」をもう一度押してください</span>`;
       return;
     }
     if (!q && S.cat === 'series' && S.series == null) {
@@ -207,15 +208,37 @@
         : `<span>クリック：<b class="ps">ポジティブ</b></span><span>右クリック：<b class="ng">ネガティブ</b></span><span>もう一度押すと外れます</span>`;
   }
 
+  // お気に入りのタグ。カテゴリの並び順でまとめる
+  function favCat(t) {
+    const i = P.lookup(t);
+    if (i && i.cat) return i.cat;
+    return Object.keys(S.lib.mytags).find(c => S.lib.mytags[c].some(x => x[0] === t)) || 'other';
+  }
+  function favJa(t) {
+    for (const c of Object.keys(S.lib.mytags)) { const x = S.lib.mytags[c].find(y => y[0] === t); if (x && x[1]) return x[1]; }
+    return P.jaLabel(t);
+  }
+  function renderFavs() {
+    const list = S.lib.favs.filter(t => okTag(t));
+    if (!list.length) return '<p class="empty">お気に入りのタグはまだありません。<br>選んだタグを長押し（PCは右クリック）して「☆ お気に入りに入れる」を押すと、ここに並びます。</p>';
+    const order = visibleCats().map(c => c.id), by = new Map();
+    list.forEach(t => { const c = favCat(t); if (!by.has(c)) by.set(c, []); by.get(c).push(t); });
+    return Array.from(by.keys()).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999))
+      .map(c => group((catOf(c) || { name: 'その他' }).name, by.get(c).map(t => tagBtn(t, favJa(t))).join(''))).join('');
+  }
+  function toggleTagFav(t) {
+    const on = S.lib.favs.includes(t);
+    S.lib.favs = on ? S.lib.favs.filter(x => x !== t) : S.lib.favs.concat([t]);
+    libChanged(); renderCats(); if (S.cat === 'fav') renderPalette(); else markPalette();
+    return !on;
+  }
+
   function renderPalette() {
     const q = S.q.trim();
     let html = '';
     if (q) html = renderSearch(q);
-    else if (S.cat === 'recent') {
-      const list = S.recent.filter(t => okTag(t));
-      html = list.length ? group('最近使ったタグ', list.map(t => tagBtn(t, P.jaLabel(t))).join(''))
-        : '<p class="empty">使ったタグがここに並びます。</p>';
-    } else {
+    else if (S.cat === 'fav') html = renderFavs();
+    else {
       const c = catOf(S.cat) || CATS[0];
       if (c.id === 'series') { $('#palette').innerHTML = renderSeries() || '<p class="empty">作品がありません。</p>'; markPalette(); return; }
       c.groups.forEach(g => {
@@ -293,7 +316,7 @@
     const pm = new Map(S.pos.map(i => [i.t, i])), nm = new Map(S.neg.map(i => [i.t, i]));
     $$('#palette .tag').forEach(b => {
       const en = b.dataset.en, it = pm.get(en) || nm.get(en);
-      b.classList.toggle('pos', pm.has(en)); b.classList.toggle('neg', nm.has(en));
+      b.classList.toggle('pos', pm.has(en)); b.classList.toggle('neg', nm.has(en)); b.classList.toggle('faved', S.lib.favs.includes(en));
       let wb = b.querySelector('.wb');
       if (it && P.round(it.w) !== 1) { if (!wb) { wb = document.createElement('span'); wb.className = 'wb'; b.appendChild(wb); } wb.textContent = P.fmtW(it.w); }
       else if (wb) wb.remove();
@@ -426,11 +449,6 @@
     });
   });
 
-  function recordRecent(t) {
-    if (P.isLora({ t })) return;
-    S.recent = [t].concat(S.recent.filter(x => x !== t)).slice(0, 60);
-    save('recent', S.recent);
-  }
   // 押したタグを入れる・外す。type は入れたい側
   function pressTag(en, type) {
     const inPos = S.pos.some(x => x.t === en), inNeg = S.neg.some(x => x.t === en);
@@ -441,12 +459,11 @@
       const prev = S[other].find(x => x.t === en);
       S[other] = S[other].filter(x => x.t !== en);
       S[type].push({ t: en, w: prev ? prev.w : 1 });
-      recordRecent(en);
     }
     renderPrompt();
   }
   function defaultType(en) {
-    if (S.cat === 'recent' || S.q.trim()) { const i = P.lookup(en); return i && i.cat === 'negative' ? 'neg' : 'pos'; }
+    if (S.cat === 'fav' || S.q.trim()) { const i = P.lookup(en); return i && i.cat === 'negative' ? 'neg' : 'pos'; }
     return catOf(S.cat) && catOf(S.cat).negative ? 'neg' : 'pos';
   }
 
@@ -509,7 +526,7 @@
     try {
       const remote = await Api.library();
       if (remote && remote.updated > S.lib.updated) {
-        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], notes: {} }, remote);
+        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], notes: {}, favs: [] }, remote);
         if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
         fixLib(); renderNegsets();
         P.setHidden(S.lib.hidden);
@@ -524,7 +541,7 @@
   function registerMyTag(en, after) {
     const info = P.lookup(en) || {};
     let cur = Object.keys(S.lib.mytags).find(c => S.lib.mytags[c].some(x => x[0] === en));
-    let cat = cur || info.cat || (S.cat !== 'recent' && catOf(S.cat) ? S.cat : 'other');
+    let cat = cur || info.cat || (S.cat !== 'fav' && catOf(S.cat) ? S.cat : 'other');
     const ja0 = cur ? S.lib.mytags[cur].find(x => x[0] === en)[1] : info.ja && info.ja !== en ? info.ja : '';
     const grid = () => visibleCats().map(c => `<button type="button" class="btn sm ${c.id === cat ? 'on' : ''}" data-pickcat="${esc(c.id)}">${esc(c.name)}</button>`).join('');
     openPick('マイタグに登録', `<p class="note"><code>${esc(en)}</code></p>
@@ -561,6 +578,8 @@
     $('#tagEn').textContent = lora ? 'LoRA' : grp ? 'ランダム枠（生成ごとに1つを選ぶ）' : t;
     $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora || grp; $('#tagHide').hidden = lora || grp;
     $('#tagGroup').hidden = lora;
+    $('#tagFav').hidden = lora || grp;
+    $('#tagFav').textContent = S.lib.favs.includes(t) ? '★ お気に入りから外す' : '☆ お気に入りに入れる';
     $('#tagGroup').textContent = grp ? 'ランダム枠の候補を編集' : 'ランダム枠にする（生成ごとに候補から1つを選ぶ）';
     const disp = P.ordered(S[type], S.opt.sort), di = disp.findIndex(x => x.t === t);
     $('#tagMove').hidden = disp.length < 2;
@@ -596,6 +615,11 @@
   $('#tagRemove').addEventListener('click', () => {
     S[tagCtx.type] = S[tagCtx.type].filter(x => x.t !== tagCtx.t);
     renderPrompt(); renderLoraItems(); $('#dlgTag').close();
+  });
+  $('#tagFav').addEventListener('click', () => {
+    const on = toggleTagFav(tagCtx.t);
+    $('#tagFav').textContent = on ? '★ お気に入りから外す' : '☆ お気に入りに入れる';
+    toast(on ? 'お気に入りに入れました（タグ一覧の「★ お気に入り」に並びます）' : 'お気に入りから外しました');
   });
   $('#tagMine').addEventListener('click', () => { const t = tagCtx.t; $('#dlgTag').close(); registerMyTag(t); });
   $('#tagMove').addEventListener('click', e => {
@@ -1641,7 +1665,6 @@
         const keep = S.pos.filter(i => { const c = (P.lookup(i.t) || {}).cat; return P.isLora(i) || c === 'quality' || c === 'style'; });
         S.pos = keep.concat(items.filter(i => !keep.some(x => x.t === i.t)));
       } else S.pos = S.pos.concat(items.filter(i => !S.pos.some(x => x.t === i.t)));
-      S.pos.forEach(i => recordRecent(i.t));
       renderPrompt(); $('#dlgImage').close(); setView('tags');
       toast(`${items.length} 個のタグを${k === 'tags-replace' ? '読み込みました（品質・画風のタグは残しています）' : '追加しました'}`, 4000, { label: '元に戻す', fn: undo });
     }
@@ -1801,7 +1824,7 @@
       S.series = si.dataset.series; renderHint(); renderPalette(); pal.scrollTop = 0; return;
     }
     const b = e.target.closest('.tag'); if (!b) return;
-    if (S.edit) { if (!b.classList.contains('raw')) hideTag(b.dataset.en); return; }
+    if (S.edit) { if (S.cat === 'fav' && !S.q.trim()) toggleTagFav(b.dataset.en); else if (!b.classList.contains('raw')) hideTag(b.dataset.en); return; }
     if (Date.now() - lpFired < 600) return;
     tagPicked(b, null);
   });
@@ -1910,7 +1933,6 @@
   });
   $('#impApply').addEventListener('click', () => {
     S.pos = P.parse($('#impPos').value); S.neg = P.parse($('#impNeg').value);
-    S.pos.concat(S.neg).forEach(i => recordRecent(i.t));
     renderPrompt();
     const unknown = S.pos.concat(S.neg).filter(i => !P.isLora(i) && !P.lookup(i.t)).map(i => i.t);
     toast(`${S.pos.length + S.neg.length} 個のタグを読み込みました`);
@@ -2088,7 +2110,7 @@
   matchMedia('(max-width: 1000px)').addEventListener('change', () => { if (!mobile() && S.view === 'gen') setView('tags'); closeSheet(); });
 
   // ── 起動 ──
-  if (S.cat !== 'recent' && !catOf(S.cat)) S.cat = 'quality';
+  if (S.cat !== 'fav' && !catOf(S.cat)) S.cat = 'quality';
   $('#optSort').checked = S.opt.sort; $('#optUnderscore').checked = S.opt.underscore; $('#optBreak').checked = S.opt.brk;
   $('#app').classList.toggle('blur', !!S.prefs.blur);
   $('#enToggle').setAttribute('aria-pressed', String(!!S.prefs.en));

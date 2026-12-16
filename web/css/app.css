@@ -134,6 +134,7 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .tag.neg { background: var(--neg-soft); border-color: var(--neg); }
 .tag.neg .en { color: var(--neg); }
 .tag.mine { border-style: dashed; }
+.tag.faved::after { content: "★"; position: absolute; top: -6px; left: -4px; color: var(--accent); font-size: 12px; line-height: 1; text-shadow: 0 0 2px var(--panel); }
 .tag.press { transform: scale(.96); }
 .tag .wb { position: absolute; top: -7px; right: -6px; background: var(--accent); color: var(--on-strong); font: 700 10px var(--f-mono); border-radius: 6px; padding: 1px 4px; }
 .tag.sitem { border-style: solid; }

@@ -15700,3 +15700,289 @@ zui zui dance
 
 # カテゴリ確認で見つけた不要なもの
 shinji in a chair (meme)
+
+# 男性キャラ（1人で描かれた絵の 1boy と 1girl の比率で判定）
+9s (nier:automata)
+accelerator (toaru majutsu no index)
+admiral (kancolle)
+akizuki ryo
+albedo (genshin impact)
+alhaitham (genshin impact)
+allister (pokemon)
+alphonse elric
+amami rantaro
+amamiya ren
+america (hetalia)
+ao isami
+araragi koyomi
+arataki itto
+archer (fate)
+arjuna (fate)
+armin arlert
+arthur pendragon (fate)
+arven (pokemon)
+ash ketchum
+ashiya douman (fate)
+astolfo (fate)
+astolfo (sailor paladin) (fate)
+aventurine (honkai: star rail)
+bakugou katsuki
+bede (pokemon)
+berserker (fate/zero)
+blade (honkai: star rail)
+blue oak
+brendan (pokemon)
+bruno bucciarati
+byleth (male) (fire emblem)
+caelus (honkai: star rail)
+caesar anthonio zeppeli
+calem (pokemon)
+cheren (pokemon)
+chilchuck tims
+chongyue (arknights)
+chongyun (genshin impact)
+chris redfield
+chrom (fire emblem)
+claude von riegan
+commander (azur lane)
+corrin (male) (fire emblem)
+cu chulainn (fate)
+cu chulainn (fate/stay night)
+cu chulainn alter (fate)
+cyno (genshin impact)
+damian desmond
+dan heng (honkai: star rail)
+dan heng (imbibitor lunae) (honkai: star rail)
+deadpool
+denji (chainsaw man)
+diarmuid ua duibhne (lancer) (fate)
+diluc (genshin impact)
+dimitri alexandre blaiddyd
+dio brando
+dr. ratio (honkai: star rail)
+edmond dantes (fate)
+edward elric
+elio (pokemon)
+emiya kiritsugu
+emiya shirou
+endeavor (boku no hero academia)
+enkidu (fate)
+eren yeager
+ethan (pokemon)
+florian (pokemon)
+floyd leech
+fudo yusei
+fujisaki chihiro
+fushiguro megumi
+g'raha tia
+gallade
+galo thymos
+gamagoori ira
+ganondorf
+getou suguru
+ghost (modern warfare 2)
+gilgamesh (fate)
+gilles de rais (caster) (fate)
+giorno giovanna
+gladion (pokemon)
+goh (pokemon)
+gojou satoru
+gon freecss
+gorou (genshin impact)
+gran (granblue fantasy)
+grusha (pokemon)
+guido mista
+guts (berserk)
+gyro zeppeli
+hanamura yousuke
+hau (pokemon)
+hawks (boku no hero academia)
+hayakawa aki
+heathcliff (project moon)
+helltaker (character)
+higashikata josuke
+hilbert (pokemon)
+himmel (sousou no frieren)
+hinata hajime
+hiro (darling in the franxx)
+hong lu (project moon)
+hop (pokemon)
+houjou tokiyuki (nige jouzu no wakagimi)
+hunter (bloodborne)
+ikari shinji
+ike (fire emblem)
+ingo (pokemon)
+inkling boy
+iskandar (fate)
+itadori yuuji
+james (pokemon)
+japan (hetalia)
+jean pierre polnareff
+johnny joestar
+jonathan joestar
+joseph joestar
+joseph joestar (old)
+joseph joestar (young)
+k1-b0
+kabru
+kaedehara kazuha
+kaeya (genshin impact)
+kageyama shigeo
+kaito (vocaloid)
+kakyoin noriaki
+kamado tanjirou
+kamijou touma
+kamisato ayato
+kamui gakupo
+kamukura izuru
+kaneki ken
+karna (fate)
+kars (jojo)
+kaveh (genshin impact)
+ken masters
+kieran (pokemon)
+killua zoldyck
+king hassan (fate)
+kira yoshikage
+kirino ranmaru
+kirito
+kisaragi shintarou
+kishibe rohan
+koizumi itsuki
+komaeda nagito
+kotomine kirei
+kujo jotaro
+kuma (persona 4)
+kurapika
+kurosaki ichigo
+kururugi suzaku
+kyon
+laios touden
+lance (pokemon)
+lelouch vi britannia
+leon (pokemon)
+leon s. kennedy
+levi (shingeki no kyojin)
+lewis smith
+link
+lio fotia
+little boy admiral (kancolle)
+lucario
+lucas (pokemon)
+luigi
+lyney (genshin impact)
+maebara keiichi
+male doctor (arknights)
+mario
+marth (fire emblem)
+matou kariya
+matsuno choromatsu
+matsuno ichimatsu
+matsuno jyushimatsu
+matsuno karamatsu
+matsuno osomatsu
+matsuno todomatsu
+mega man (character)
+merlin (fate)
+meta knight
+midoriya izuku
+mithrun
+momota kaito
+monkey d. luffy
+mountain (arknights)
+n (pokemon)
+naegi makoto
+nagisa kaworu
+nanami kento
+napoleon bonaparte (fate)
+narancia ghirga
+narukami yuu
+nate (pokemon)
+natsuki subaru
+ness (mother 2)
+neuvillette (genshin impact)
+oberon (fate)
+oberon (third ascension) (fate)
+ogata hyakunosuke
+olimar
+oma kokichi
+phoenix wright
+piers (pokemon)
+pit (kid icarus)
+portgas d. ace
+producer (idolmaster cinderella girls anime)
+ragna the bloodedge
+raihan (pokemon)
+red (pokemon)
+reiner braun
+rengoku kyoujurou
+rex (xenoblade)
+robin (male) (fire emblem)
+roronoa zoro
+ryoumen sukuna (jujutsu kaisen)
+ryu (street fighter)
+saihara shuichi
+saitama (one-punch man)
+sakata gintoki
+sanageyama uzu
+sanji (one piece)
+sans (undertale)
+saotome ranma
+scaramouche (kabukimono) (genshin impact)
+senshi (dungeon meshi)
+sephiroth
+shikanoin heizou
+sieg (fate)
+silver (pokemon)
+sinclair (project moon)
+slaine troyard
+soap (modern warfare 2)
+sol badguy
+son gohan
+son goku
+sora (kingdom hearts)
+spider-man
+squall leonhart
+stark (sousou no frieren)
+steven stone
+sugimoto saichi
+sunday (honkai: star rail)
+takakura ken (dandadan)
+tartaglia (genshin impact)
+tatsumi kanji
+thoma (genshin impact)
+tighnari (genshin impact)
+todoroki shoto
+tohno shiki
+tohsaka tokiomi
+tony tony chopper
+toon link
+trafalgar law
+trunks (dragon ball)
+twilight (spy x family)
+uchiha sasuke
+united kingdom (hetalia)
+uryuu ryuunosuke
+usopp
+uzumaki naruto
+vane (granblue fantasy)
+vash the stampede
+vegeta
+venti (genshin impact)
+victor (pokemon)
+von lycaon
+wanderer (genshin impact)
+waver velvet
+wise (zenless zone zero)
+wolverine (x-men)
+wriothesley (genshin impact)
+x (mega man)
+xiao (genshin impact)
+xingqiu (genshin impact)
+yi sang (project moon)
+yuki judai
+yuuki makoto (persona 3)
+zack fair
+zero (mega man)
+zhongli (genshin impact)
+zidane tribal
