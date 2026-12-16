@@ -303,12 +303,13 @@
   // ── 選択中のタグ ──
   // タップ＝外す（元に戻せる）、長押し・右クリック＝強さや並べ替えなどの操作
   const FINE = matchMedia('(pointer: fine)').matches;
-  let chipLp = null, chipLpAt = 0;
+  let chipLp = null, chipLpAt = 0, chipSkip = false;
   document.addEventListener('pointerdown', e => {
+    chipSkip = false;
     const c = e.target.closest('.chip[data-t]'); if (!c || e.button > 0) return;
     clearTimeout(chipLp && chipLp.timer);
     chipLp = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
-      chipLp = null; chipLpAt = Date.now();
+      chipLp = null; chipLpAt = Date.now(); chipSkip = true;
       if (navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* 無視 */ }
       openTag(c.dataset.type, c.dataset.t);
     }, 450) };
@@ -981,7 +982,7 @@
     const stop = e.target.closest('[data-stop]');
     if (stop) { Api.interrupt(false).then(() => setProg(null, '中断しています…')).catch(err => toast(err.message)); return; }
     const chip = e.target.closest('.chip[data-t]');
-    if (chip) { if (Date.now() - chipLpAt > 700) removeChip(chip.dataset.type, chip.dataset.t); return; }
+    if (chip) { if (chipSkip) chipSkip = false; else removeChip(chip.dataset.type, chip.dataset.t); return; }
   });
 
   // ── 生成・予約 ──
@@ -1950,13 +1951,37 @@
   $('#btnAdv').addEventListener('click', () => { renderGen(); $('#dlgAdv').showModal(); });
 
   // ギャラリー・ビューア
+  // タップで開く（選択中は選ぶ・外す）、長押し・右クリックで選択を始める
+  function galToggle(i) {
+    const r = S.gal[i]; if (!r) return;
+    if (!S.galSel) S.galSel = new Set();
+    if (S.galSel.has(r.id)) S.galSel.delete(r.id); else S.galSel.add(r.id);
+    galDelArmed = false; renderGallery();
+  }
+  let galLp = null, galLpAt = 0, galSkip = false;
+  $('#galGrid').addEventListener('pointerdown', e => {
+    galSkip = false;
+    const b = e.target.closest('[data-gi]'); if (!b || e.button > 0) return;
+    clearTimeout(galLp && galLp.timer);
+    galLp = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+      galLp = null; galLpAt = Date.now(); galSkip = true;
+      if (navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* 無視 */ }
+      galToggle(+b.dataset.gi);
+    }, 450) };
+  });
+  const galLpCancel = () => { if (galLp) { clearTimeout(galLp.timer); galLp = null; } };
+  $('#galGrid').addEventListener('pointermove', e => { if (galLp && Math.hypot(e.clientX - galLp.x, e.clientY - galLp.y) > 10) galLpCancel(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => $('#galGrid').addEventListener(ev, galLpCancel));
+  window.addEventListener('scroll', galLpCancel, { passive: true, capture: true });
+  $('#galGrid').addEventListener('contextmenu', e => {
+    const b = e.target.closest('[data-gi]'); if (!b) return;
+    e.preventDefault(); galLpCancel();
+    if (Date.now() - galLpAt > 1000) galToggle(+b.dataset.gi);
+  });
   $('#galGrid').addEventListener('click', e => {
     const b = e.target.closest('[data-gi]'); if (!b) return;
-    const r = S.gal[+b.dataset.gi];
-    if (S.galSel) {
-      if (S.galSel.has(r.id)) S.galSel.delete(r.id); else S.galSel.add(r.id);
-      galDelArmed = false; renderGallery(); return;
-    }
+    if (galSkip) { galSkip = false; return; }
+    if (S.galSel) { galToggle(+b.dataset.gi); return; }
     openViewer(S.gal, +b.dataset.gi);
   });
   $('#galMore').addEventListener('click', () => loadGallery(false));
