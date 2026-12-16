@@ -219,11 +219,18 @@ class Forge:
 # ─────────────────────────── 履歴 ───────────────────────────
 
 class History:
+    # 縮小版：一覧用（thumb）と、ビューア用（view。PNG より軽い JPEG）
+    SIZES = {"thumb": (384, ".jpg", 80), "view": (1600, ".v.jpg", 90)}
+
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.lock = threading.Lock()
         self.thumbs = data_dir() / "thumbs"
         self.thumbs.mkdir(exist_ok=True)
+        self._list_cache: dict = {}
+        self._todo: "queue.Queue[Path]" = queue.Queue()
+        threading.Thread(target=self._thumb_worker, daemon=True).start()
+        threading.Thread(target=self._backfill, daemon=True).start()
 
     @property
     def index(self) -> Path:
@@ -243,9 +250,19 @@ class History:
         return out
 
     def list(self, offset: int, limit: int, fav: bool = False) -> tuple[list[dict], int]:
-        with self.lock:
-            items = [r for r in self._read() if (self.cfg.output_dir / r["file"]).exists() and (not fav or r.get("fav"))]
-        items.reverse()
+        # 履歴の読み込みと、ファイルがあるかの確認は重いので、履歴が変わるまで（最長 30 秒）使い回す
+        try:
+            mt = self.index.stat().st_mtime
+        except OSError:
+            return [], 0
+        hit = self._list_cache.get(fav)
+        if hit and hit[0] == mt and time.time() - hit[1] < 30:
+            items = hit[2]
+        else:
+            with self.lock:
+                items = [r for r in self._read() if (self.cfg.output_dir / r["file"]).exists() and (not fav or r.get("fav"))]
+            items.reverse()
+            self._list_cache[fav] = (mt, time.time(), items)
         return items[offset:offset + limit], len(items)
 
     def _write(self, items: list[dict]):
@@ -275,6 +292,7 @@ class History:
         rec = dict(rec, id=rid, file=rel, created=int(now.timestamp()))
         with self.lock, self.index.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        self._todo.put(path)
         return rec
 
     def delete(self, ids: list[str]) -> int:
@@ -285,7 +303,7 @@ class History:
             keep = [r for r in items if r.get("id") not in want]
             for r in items:
                 if r.get("id") in want:
-                    for p in (self.cfg.output_dir / r["file"], self.thumbs / f"{r['id']}.jpg"):
+                    for p in (self.cfg.output_dir / r["file"], self.thumbs / f"{r['id']}.jpg", self.thumbs / f"{r['id']}.v.jpg"):
                         try:
                             p.unlink()
                         except FileNotFoundError:
@@ -301,21 +319,48 @@ class History:
             return None
         return p
 
-    def thumb(self, path: Path) -> Path | None:
+    def thumb(self, path: Path, size: str = "thumb") -> Path | None:
         if Image is None:
             return None
-        t = self.thumbs / (path.stem + ".jpg")
+        px, ext, quality = self.SIZES[size]
+        t = self.thumbs / (path.stem + ext)
         if t.exists() and t.stat().st_mtime >= path.stat().st_mtime:
             return t
         try:
             with Image.open(path) as im:
                 im = im.convert("RGB")
-                im.thumbnail((384, 384))
-                im.save(t, "JPEG", quality=82)
+                if max(im.size) > px:
+                    im.thumbnail((px, px))
+                tmp = t.with_name(t.name + ".tmp")
+                im.save(tmp, "JPEG", quality=quality, optimize=True)
+                tmp.replace(t)
             return t
         except Exception:
-            log.exception("サムネイルを作れませんでした")
+            log.exception("縮小版を作れませんでした")
             return None
+
+    def _thumb_worker(self):
+        """生成した画像の縮小版を、ギャラリーで開く前に作っておく"""
+        while True:
+            p = self._todo.get()
+            for size in self.SIZES:
+                if p.exists():
+                    self.thumb(p, size)
+
+    def _backfill(self):
+        """起動時に、新しい画像から順に、まだ無い一覧用の縮小版を作る"""
+        if Image is None:
+            return
+        time.sleep(3)
+        try:
+            with self.lock:
+                recs = self._read()
+        except Exception:  # noqa: BLE001
+            return
+        for r in reversed(recs[-3000:]):
+            p = self.cfg.output_dir / r.get("file", "")
+            if r.get("id") and not (self.thumbs / f"{r['id']}.jpg").exists() and p.is_file():
+                self.thumb(p, "thumb")
 
 
 # ─────────────────────────── 生成ジョブ ───────────────────────────
@@ -367,8 +412,6 @@ class Jobs:
         out = {k: j[k] for k in ("id", "state", "results", "error", "count", "created")}
         out["prompt"] = (p.get("prompt") or "")[:160]
         out["i2i"] = bool(p.get("init_file"))
-        if p.get("label"):
-            out["label"] = str(p["label"])[:60]
         if j["state"] == "queued":
             out["queue_pos"] = sum(1 for o in self.order if self.jobs[o]["state"] in ("queued", "running")
                                    and self.order.index(o) < self.order.index(j["id"]))
@@ -767,12 +810,9 @@ def strip_hash(title: str) -> str:
     return re.sub(r"\s*\[[0-9a-fA-F]+\]$", "", title or "")
 
 
-LORA_IN_PROMPT = re.compile(r"<lora:([^:>]+)", re.I)
-
-
 class Catalog:
     """モデルと LoRA ごとに、作例のサムネイルと、特徴を短く言うための材料を集める。
-    作例は自分で生成した画像（お気に入り優先）を使い、無ければ Civitai の作例を使う。
+    モデルの作例は自分で生成した画像（お気に入り優先）、無ければ Civitai の作例。LoRA は Civitai の作例だけ。
     材料は Civitai のタグ・ベースモデルと、LoRA の学習タグ（ファイルのメタデータ）"""
 
     RETRY = 6 * 3600
@@ -797,7 +837,7 @@ class Catalog:
         tmp.write_text(json.dumps(self.data, ensure_ascii=False), "utf-8")
         tmp.replace(self.path)
 
-    # ── 自分で生成した画像 ──
+    # ── 自分で生成した画像（モデルごと） ──
     def own_images(self) -> dict:
         try:
             mt = self.history.index.stat().st_mtime
@@ -812,10 +852,9 @@ class Catalog:
             for r in reversed(recs):
                 if bool(r.get("fav")) != fav or not r.get("file"):
                     continue
-                keys = ["m:" + strip_hash(r.get("model") or "")] + ["l:" + n for n in LORA_IN_PROMPT.findall(r.get("prompt") or "")]
-                for k in keys:
-                    if k not in out and (self.history.cfg.output_dir / r["file"]).exists():
-                        out[k] = r["file"]
+                k = "m:" + strip_hash(r.get("model") or "")
+                if k not in out and (self.history.cfg.output_dir / r["file"]).exists():
+                    out[k] = r["file"]
         self._own = (mt, out)
         return out
 
@@ -838,15 +877,15 @@ class Catalog:
             self.busy = True
             threading.Thread(target=self._work, args=(todo,), daemon=True).start()
 
-        def view(kind, name, own_key):
+        def view(kind, name, own_key=None):
             e = dict(self.data[kind].get(name) or {})
             e.pop("ok", None), e.pop("tried", None)
-            if own.get(own_key):
+            if own_key and own.get(own_key):
                 e["own"] = own[own_key]
             return e
         return {
             "models": {m["title"]: view("models", m["title"], "m:" + strip_hash(m["title"])) for m in models},
-            "loras": {l["name"]: view("loras", l["name"], "l:" + l["name"]) for l in loras},
+            "loras": {l["name"]: view("loras", l["name"]) for l in loras},
             "busy": self.busy,
         }
 
@@ -1150,11 +1189,14 @@ class Handler(BaseHTTPRequestHandler):
         p = self.app.history.resolve(rel)
         if not p:
             return self.error(404, "画像が見つかりません")
-        if q.get("thumb"):
-            t = self.app.history.thumb(p)
+        # 同じ名前の画像は中身が変わらないので、端末に長く残してよい
+        cache = "private, max-age=31536000, immutable"
+        size = "thumb" if q.get("thumb") else "view" if q.get("view") else None
+        if size:
+            t = self.app.history.thumb(p, size)
             if t:
-                return self.send_file(t, "private, max-age=86400")
-        self.send_file(p, "private, max-age=86400")
+                return self.send_file(t, cache)
+        self.send_file(p, cache)
 
     def api(self, method: str, path: str, q: dict):
         app = self.app

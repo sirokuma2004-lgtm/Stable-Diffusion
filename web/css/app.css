@@ -181,7 +181,7 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .tok.over { color: var(--accent); }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 28px; align-content: flex-start; }
 .chip { display: inline-flex; align-items: baseline; gap: 5px; border: 1px solid var(--pos); border-radius: 7px; background: var(--pos-soft);
-  padding: 4px 9px; font-size: 13px; max-width: 100%; text-align: left; }
+  padding: 4px 9px; font-size: 13px; max-width: 100%; text-align: left; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .chip.neg { border-color: var(--neg); background: var(--neg-soft); }
 .chip.lora { border-color: var(--lora); background: var(--lora-soft); }
 .chip .e { font-family: var(--f-mono); font-size: 10.5px; color: var(--fg3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -536,19 +536,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 34px; marg
 /* 未送信の予約 */
 .qitem.pending .qs { color: var(--accent); }
 
-/* モデルごとの設定・比べて生成 */
+/* モデルごとの設定 */
 .prof-note { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .prof-note .note { flex: 1; }
-.cmp-axes { padding-bottom: 4px; border-bottom: 1px solid var(--line); }
 .gen-go .btn.primary { flex: 1; }
-.gen-go [data-cmp-open] { flex: 0 0 auto; padding-left: 20px; padding-right: 20px; }
-.cmp-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--fg2); }
-.cmp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.cmp-card { margin: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel2); display: flex; flex-direction: column; }
-.cmp-card img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block; cursor: zoom-in; background: var(--panel); }
-.cmp-ph { aspect-ratio: 2 / 3; display: grid; place-items: center; font-size: 12px; color: var(--fg3); }
-.cmp-ph.running { color: var(--accent); }
-.cmp-ph.error { color: var(--neg); }
-.cmp-card figcaption { display: flex; flex-direction: column; gap: 6px; padding: 7px 8px 8px; font-size: 12px; }
-.cmp-card figcaption b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 560px) { .cmp-grid { grid-template-columns: repeat(2, 1fr); } .prof-note { flex-direction: column; align-items: flex-start; } }
+.gen-go [data-image-open] { flex: 0 0 auto; padding-left: 20px; padding-right: 20px; }
+@media (max-width: 560px) { 

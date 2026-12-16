@@ -58,11 +58,13 @@
     return data;
   }
 
-  function imageUrl(file, thumb) {
+  // size：true か 'thumb' は一覧用の縮小版、'view' は表示用の軽い版、省略で元の PNG
+  function imageUrl(file, size) {
     const b = base() || '';
     const q = new URLSearchParams();
     if (conn.key) q.set('k', conn.key);
-    if (thumb) q.set('thumb', '1');
+    if (size === 'view') q.set('view', '1');
+    else if (size) q.set('thumb', '1');
     const qs = q.toString();
     return `${b}/img/${encodeURIComponent(file)}${qs ? '?' + qs : ''}`;
   }
