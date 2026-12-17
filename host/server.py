@@ -829,6 +829,11 @@ KANA = re.compile(r"[\u3040-\u30ff]")
 DAN_CATS = {0: "other", 1: "style", 3: "series", 4: "character"}
 
 
+def compact(s: str) -> str:
+    """英数字だけにする（空白・記号の有無を気にせず比べるため）"""
+    return re.sub(r"[^0-9a-z]", "", s.lower())
+
+
 class Danbooru:
     """辞書に無いタグ（キャラ・作品・絵師など）を Danbooru で探す。日本語でも探せる"""
 
@@ -882,9 +887,18 @@ class Danbooru:
                 for t in self._get("/tags.json", {"search[name_or_alias_matches]": pat, "search[hide_empty]": "true",
                                                   "search[order]": "count", "limit": 60}) or []:
                     tags[t["name"]] = t
+            # 空白なしで打っても見つかるように（hutao → hu_tao_(genshin_impact)）。記号を除いた名前で比べる
+            ck = compact(key)
+            if "_" not in key and 3 <= len(ck) <= 24:
+                for t in self._get("/tags.json", {"search[name_matches]": "*".join(ck) + "*", "search[hide_empty]": "true",
+                                                  "search[order]": "count", "limit": 100}) or []:
+                    if ck in compact(t["name"]):
+                        tags.setdefault(t["name"], t)
             for name in tags:
-                tier[name] = (0 if name == key or name.startswith(key + "_(") else 1 if name.startswith(key)
-                              else 2 if re.search(r"[_(]" + re.escape(key), name) else 3)
+                base = name.split("_(")[0]
+                tier[name] = (0 if name == key or base == key or compact(base) == ck else
+                              1 if name.startswith(key) or compact(name).startswith(ck) else
+                              2 if re.search(r"[_(]" + re.escape(key), name) else 3)
         found = [t for t in tags.values() if t.get("category") in DAN_CATS and (t.get("post_count") or 0) > 0
                  and not t.get("is_deprecated") and not MINOR_TAG.search(t["name"])]
         found.sort(key=lambda t: (tier.get(t["name"], 3), -(t.get("post_count") or 0)))
