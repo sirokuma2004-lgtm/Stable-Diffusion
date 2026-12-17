@@ -39,7 +39,7 @@
     jobs: load('jobs', []), queue: [], lastResults: [], i2i: load('i2i', null),
     gal: load('gal', []), galTotal: load('galTotal', 0), galLoaded: false, galFav: false, galSel: null,
     dictV: '',
-    pending: load('pending', []),
+    pending: load('pending', []), usage: load('usage', {}),
   };
   if (!S.pos) { S.pos = ['masterpiece', 'best quality', '1girl', 'solo'].map(t => ({ t, w: 1 })); S.neg = ['worst quality', 'low quality', 'bad anatomy', 'bad hands', 'watermark', 'text'].map(t => ({ t, w: 1 })); }
   if (!S.neg) S.neg = [];
@@ -179,6 +179,23 @@
     $('#cats').innerHTML = html;
   }
 
+  // ── よく使うタグを上に ──
+  // 回数はホストの生成履歴から数える。使ったことのないタグは元の順（辞書なら人気順）のまま
+  const useOf = t => S.usage[P.norm(t)] || 0;
+  function byUse(list, key) {
+    const k = key || (x => x);
+    return list.map((x, i) => [x, useOf(k(x)), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(a => a[0]);
+  }
+  async function loadUsage() {
+    try {
+      const r = await Api.usage();
+      const next = r.tags || {};
+      if (JSON.stringify(next) === JSON.stringify(S.usage)) return;
+      S.usage = next; save('usage', S.usage);
+      if (S.view !== 'gallery') renderPalette();
+    } catch (e) { /* 古いホストやつながらないときは今のまま */ }
+  }
+
   // ── タグパレット ──
   function tagBtn(en, ja, extra) {
     extra = extra || {};
@@ -222,7 +239,7 @@
     const list = S.lib.favs.filter(t => okTag(t));
     if (!list.length) return '<p class="empty">お気に入りのタグはまだありません。<br>選んだタグを長押し（PCは右クリック）して「☆ お気に入りに入れる」を押すと、ここに並びます。</p>';
     const order = visibleCats().map(c => c.id), by = new Map();
-    list.forEach(t => { const c = favCat(t); if (!by.has(c)) by.set(c, []); by.get(c).push(t); });
+    byUse(list).forEach(t => { const c = favCat(t); if (!by.has(c)) by.set(c, []); by.get(c).push(t); });
     return Array.from(by.keys()).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999))
       .map(c => group((catOf(c) || { name: 'その他' }).name, by.get(c).map(t => tagBtn(t, favJa(t))).join(''))).join('');
   }
@@ -242,16 +259,16 @@
       const c = catOf(S.cat) || CATS[0];
       if (c.id === 'series') { $('#palette').innerHTML = renderSeries() || '<p class="empty">作品がありません。</p>'; markPalette(); return; }
       c.groups.forEach(g => {
-        const t = g.tags.filter(([en, , x]) => okTag(en, x));
+        const t = byUse(g.tags.filter(([en, , x]) => okTag(en, x)), x => x[0]);
         if (t.length) html += group(g.name, t.map(([en, ja]) => tagBtn(en, ja)).join(''));
       });
-      const mine = (S.lib.mytags[c.id] || []).filter(([en]) => okTag(en));
+      const mine = byUse((S.lib.mytags[c.id] || []).filter(([en]) => okTag(en)), x => x[0]);
       if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
       if (P.dictState === 'ready') {
-        const all = P.dictForCat(c.id, S.prefs.adult);
+        const all = byUse(P.dictForCat(c.id, S.prefs.adult), e => e.t);
         const n = S.dictShown[c.id] || DICT_PAGE;
         if (all.length) {
-          html += group('辞書のタグ', all.slice(0, n).map(e => tagBtn(e.t, e.ja)).join(''), `使われている順・${all.length} 語`);
+          html += group('辞書のタグ', all.slice(0, n).map(e => tagBtn(e.t, e.ja)).join(''), `よく使う順・${all.length} 語`);
           if (all.length > n) html += `<button class="btn sm more" data-more="${esc(c.id)}">さらに表示（残り ${all.length - n} 語）</button>`;
         }
       } else if (P.dictState === 'loading') html += '<p class="empty">辞書を読み込んでいます…</p>';
@@ -274,23 +291,26 @@
         const name = g.series ? g.series.ja || g.series.t : 'その他の作品';
         let h = `<div class="sback"><button class="btn sm" data-sback>← 作品の一覧</button><b>${esc(name)}</b><small>${cntText(g)}</small></div>`;
         if (g.series) h += group('作品名', tagBtn(g.series.t, g.series.ja));
-        if (g.chars.length) h += group('キャラクター', g.chars.map(e => tagBtn(e.t, e.ja)).join(''), '人気順');
-        if (g.costumes.length) h += group('衣装', g.costumes.map(e => tagBtn(e.t, e.ja)).join(''), '人気順');
+        if (g.chars.length) h += group('キャラクター', byUse(g.chars, e => e.t).map(e => tagBtn(e.t, e.ja)).join(''), 'よく使う順');
+        if (g.costumes.length) h += group('衣装', byUse(g.costumes, e => e.t).map(e => tagBtn(e.t, e.ja)).join(''), 'よく使う順');
         if (!g.chars.length && !g.costumes.length) h += '<p class="empty">この作品のキャラクターは辞書にありません。</p>';
         return h;
       }
       S.series = null;
     }
     let html = '';
-    const mine = ['series', 'character'].flatMap(id => S.lib.mytags[id] || []).filter(([en]) => okTag(en));
+    const mine = byUse(['series', 'character'].flatMap(id => S.lib.mytags[id] || []).filter(([en]) => okTag(en)), x => x[0]);
     if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
-    html += group('作品', gs.map(g => {
+    // 作品は、作品名とそのキャラ・衣装を使った回数の合計で並べる
+    const gUse = g => (g.series ? useOf(g.series.t) : 0) + g.chars.concat(g.costumes).reduce((n, e) => n + useOf(e.t), 0);
+    const gsSorted = gs.map((g, i) => [g, gUse(g), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(a => a[0]);
+    html += group('作品', gsSorted.map(g => {
       // キャラのいない作品は、ふつうのタグとしてその場で選べるようにする
       if (g.series && !g.chars.length && !g.costumes.length) return tagBtn(g.series.t, g.series.ja);
       const en = g.series ? g.series.t : '', label = g.series ? g.series.ja || en : 'その他の作品';
       const sub = S.prefs.en && en && label !== en ? `<span class="en">${esc(en)}</span>` : '';
       return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${cntText(g)} ›</span></button>`;
-    }).join(''), `${gs.length} 作品・人気順`);
+    }).join(''), `${gs.length} 作品・よく使う順`);
     return html;
   }
 
@@ -298,7 +318,7 @@
     const res = P.search(q, S.prefs.adult, 150);
     const name = id => (P.CAT[id] ? P.CAT[id].name : '');
     let html = res.length
-      ? group(`「${q}」の検索結果`, res.map(r => tagBtn(r.t, r.ja, { mine: r.mine, note: name(r.cat) })).join(''), res.length >= 150 ? '上位 150 件' : `${res.length} 件`)
+      ? group(`「${q}」の検索結果`, byUse(res, r => r.t).map(r => tagBtn(r.t, r.ja, { mine: r.mine, note: name(r.cat) })).join(''), res.length >= 150 ? '上位 150 件' : `${res.length} 件`)
       : `<p class="empty">「${esc(q)}」に一致するタグは見つかりませんでした。</p>`;
     const exact = res.some(r => P.norm(r.t) === P.norm(q) || (r.ja && r.ja === q));
     if (hasJa(q)) {
@@ -737,7 +757,7 @@
       if (info.forge.ok) {
         setConnPill('ok', info.host_local ? 'このPC・Forge 接続中' : 'ホスト・Forge 接続中');
         showOffline(null);
-        flushPending(); loadCatalog();
+        flushPending(); loadCatalog(); loadUsage();
       } else {
         setConnPill('warn', 'Forge が応答しません');
         showOffline(`ホストには接続できましたが、Forge（${info.forge.url}）が応答しません。Forge を --api 付きで起動してください。`);
@@ -1111,7 +1131,7 @@
     if (j.results && j.results.length) {
       S.lastResults = j.results; renderResults();
       S.lastSeed = j.results[0].seed; save('lastSeed', S.lastSeed);
-      S.galLoaded = false;
+      S.galLoaded = false; loadUsage();
       if (S.view === 'gallery') loadGallery(true);
       const more = activeJobs().filter(x => S.jobs.includes(x.id)).length;
       toast((j.state === 'interrupted' ? `中断しました（${j.results.length} 枚を保存）` : `${j.results.length} 枚生成しました`) + (more ? `　残りの予約 ${more} 件` : ''));

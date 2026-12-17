@@ -265,6 +265,30 @@ class History:
             self._list_cache[fav] = (mt, time.time(), items)
         return items[offset:offset + limit], len(items)
 
+    def usage(self) -> dict:
+        """これまでの生成で、各タグを使った回数（ポジティブ・ネガティブとも）"""
+        try:
+            mt = self.index.stat().st_mtime
+        except OSError:
+            return {}
+        hit = self._list_cache.get("usage")
+        if hit and hit[0] == mt:
+            return hit[2]
+        with self.lock:
+            recs = self._read()
+        out: dict[str, int] = {}
+        for r in recs:
+            it = r.get("items") or {}
+            tags = [x.get("t") for x in (it.get("pos") or []) + (it.get("neg") or []) if isinstance(x, dict)]
+            if not it:
+                tags = [re.sub(r"^[(\[]+|[)\]]+$|:[\d.]+\)?$", "", p.strip()) for p in
+                        (str(r.get("prompt") or "") + "," + str(r.get("negative_prompt") or "")).split(",")]
+            for t in {str(t).strip().lower().replace("_", " ") for t in tags if t}:
+                if t and not t.startswith("<"):
+                    out[t] = out.get(t, 0) + 1
+        self._list_cache["usage"] = (mt, time.time(), out)
+        return out
+
     def _write(self, items: list[dict]):
         tmp = self.index.with_suffix(".tmp")
         tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in items), "utf-8")
@@ -1239,6 +1263,8 @@ class Handler(BaseHTTPRequestHandler):
             limit = max(1, min(200, int((q.get("limit") or ["60"])[0])))
             items, total = app.history.list(offset, limit, bool(q.get("fav")))
             return self.send_json({"items": items, "total": total})
+        if path == "/api/usage" and method == "GET":
+            return self.send_json({"tags": app.history.usage()})
         if path == "/api/history/delete" and method == "POST":
             ids = [str(x) for x in (self.read_json().get("ids") or [])][:1000]
             return self.send_json({"ok": True, "deleted": app.history.delete(ids)})
