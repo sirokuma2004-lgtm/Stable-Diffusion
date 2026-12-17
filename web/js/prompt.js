@@ -82,6 +82,13 @@
 
   // 利用者が一覧から消したタグ（小文字・空白区切りで持つ）
   const HIDDEN = new Set();
+  // 作家（絵師）タグ。書き出すときに「artist:」「by」を付けられる
+  const ARTISTS = new Set();
+  let artistsAdded = [];
+  function setArtists(list) { ARTISTS.clear(); (list || []).forEach(t => ARTISTS.add(norm(t))); }
+  const isArtist = t => ARTISTS.has(norm(t));
+  // 貼り付けたプロンプトの「artist:名前」から新しく見つけた作家（アプリ側で保存する）
+  function takeNewArtists() { const a = artistsAdded; artistsAdded = []; return a; }
   function setHidden(list) { HIDDEN.clear(); (list || []).forEach(t => HIDDEN.add(norm(t))); }
   const isHidden = t => HIDDEN.has(norm(t));
 
@@ -219,6 +226,7 @@
     let s = it.t;
     if (opt.underscore) s = s.replace(/_/g, ' ');
     s = escapeTag(s);
+    if (opt.artist && opt.artist !== 'raw' && isArtist(it.t)) s = (opt.artist === 'by' ? 'by ' : 'artist:') + s;
     return round(it.w) === 1 ? s : `(${s}:${fmtW(it.w)})`;
   }
 
@@ -282,7 +290,14 @@
     if (m && !tok.endsWith('\\)')) { splitTop(m[1]).forEach(x => parseOne(x, mul * 1.1, out)); return; }
     m = tok.match(/^\[(.*)\]$/s);
     if (m && !tok.endsWith('\\]')) { splitTop(m[1]).forEach(x => parseOne(x, mul / 1.1, out)); return; }
-    const t = canonical(unescape(tok).replace(/\s+/g, ' '));
+    let raw = unescape(tok).replace(/\s+/g, ' ');
+    // 「artist:名前」は作家タグ。「by 名前」は知っている作家のときだけ外す（by は普通の英語にも出てくるため）
+    const am = raw.match(/^artist:\s*(.+)$/i) || raw.match(/^by (.+)$/i);
+    if (am && (/^artist:/i.test(raw) || isArtist(am[1]))) {
+      raw = am[1].trim();
+      if (!isArtist(raw)) { ARTISTS.add(norm(raw)); artistsAdded.push(norm(raw)); }
+    }
+    const t = canonical(raw);
     out.push({ t, w: round(mul) });
   }
 
@@ -305,7 +320,7 @@
 
   window.Prompt = {
     ORDER, CAT, INDEX, indexTag, lookup, canonical, jaLabel, norm, isLora, loraName, fmtW, round, ordered, build, estimateTokens, parse,
-    loadDict, dictForCat, search, setCustomCats, setHidden, isHidden, seriesGroups,
+    loadDict, dictForCat, search, setCustomCats, setHidden, isHidden, seriesGroups, setArtists, isArtist, takeNewArtists,
     similar, conflicts, isGroup, groupOpts, makeGroup,
     get dictState() { return dictState; }, get dictSize() { return DICT.size; },
   };

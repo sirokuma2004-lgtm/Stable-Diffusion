@@ -30,7 +30,7 @@
 
   const S = {
     pos: load('pos', null), neg: load('neg', null),
-    opt: Object.assign({ sort: true, underscore: false, brk: false }, load('opt', {})),
+    opt: Object.assign({ sort: true, underscore: false, brk: false, artist: 'raw' }, load('opt', {})),
     gen: Object.assign({}, GEN_DEFAULT, load('gen', {})),
     lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], favs: [] }, load('lib', {})),
     prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
@@ -40,6 +40,7 @@
     gal: load('gal', []), galTotal: load('galTotal', 0), galLoaded: false, galFav: false, galSel: null,
     dictV: '',
     pending: load('pending', []), usage: load('usage', {}),
+    style: load('style', null), ipa: null,
   };
   if (!S.pos) { S.pos = ['masterpiece', 'best quality', '1girl', 'solo'].map(t => ({ t, w: 1 })); S.neg = ['worst quality', 'low quality', 'bad anatomy', 'bad hands', 'watermark', 'text'].map(t => ({ t, w: 1 })); }
   if (!S.neg) S.neg = [];
@@ -50,6 +51,7 @@
   fixLib();
   if (!Array.isArray(S.pending)) S.pending = [];
   P.setHidden(S.lib.hidden);
+  P.setArtists(S.lib.artists);
   let CATS = P.setCustomCats(S.lib.cats);
 
   function fixLib() {
@@ -57,6 +59,15 @@
     if (!Array.isArray(S.lib.negsets)) S.lib.negsets = [];
     if (!S.lib.notes || typeof S.lib.notes !== 'object' || Array.isArray(S.lib.notes)) S.lib.notes = {};
     if (!Array.isArray(S.lib.favs)) S.lib.favs = [];
+    if (!Array.isArray(S.lib.artists)) S.lib.artists = [];
+    if (!Array.isArray(S.lib.stylesets)) S.lib.stylesets = [];
+  }
+  // 作家タグとして扱うかどうか（書き出し方の設定と、画風セットに使う）
+  function markArtist(t, on) {
+    const n = P.norm(t), has = S.lib.artists.includes(n);
+    if (on === has) return;
+    S.lib.artists = on ? S.lib.artists.concat([n]) : S.lib.artists.filter(x => x !== n);
+    P.setArtists(S.lib.artists); libChanged();
   }
   function persistPrompt() { save('pos', S.pos); save('neg', S.neg); }
 
@@ -257,6 +268,7 @@
     else {
       const c = catOf(S.cat) || CATS[0];
       if (c.id === 'series') { $('#palette').innerHTML = renderSeries() || '<p class="empty">作品がありません。</p>'; markPalette(); return; }
+      if (c.id === 'style') html += styleSetsHtml();
       c.groups.forEach(g => {
         const t = byUse(g.tags.filter(([en, , x]) => okTag(en, x)), x => x[0]);
         if (t.length) html += group(g.name, t.map(([en, ja]) => tagBtn(en, ja)).join(''));
@@ -339,11 +351,67 @@
     if (DAN.error) return `<p class="empty">${esc(DAN.error)} <button class="link" data-dan="${esc(q)}">もう一度</button></p>`;
     const items = DAN.items.filter(it => okTag(it.t));
     if (!items.length) return '<p class="empty">Danbooru にも見つかりませんでした。</p>';
-    return group('Danbooru の検索結果', items.map(it => {
+    const btn = it => {
       const known = !!P.lookup(it.t);
       const note = [DAN_CAT[it.cat], fmtCount(it.count), known ? '辞書にあり' : ''].filter(Boolean).join('・');
       return tagBtn(it.t, it.ja || it.t, { note, ja: known ? '' : (it.ja || it.t), cat: known ? '' : it.cat, dan: true });
-    }).join(''), '押すと辞書（マイタグ）に追加して入れます');
+    };
+    // 絵師は作例のサムネを添える（全年齢・評価の高い順に3枚）
+    const arts = items.filter(it => it.cat === 'style').slice(0, 8), rest = items.filter(it => !arts.includes(it));
+    let h = '';
+    if (arts.length) {
+      setTimeout(() => arts.forEach(it => loadSamp(it.t)));
+      h += `<div class="group"><h3>Danbooru の絵師 <small>作例つき・押すと入れます</small></h3><div class="dan-arts">`
+        + arts.map(it => `<div class="dan-art">${btn(it)}<div class="dan-th" data-samp="${esc(it.t)}">${sampHtml(it.t)}</div></div>`).join('') + '</div></div>';
+    }
+    if (rest.length) h += group('Danbooru の検索結果', rest.map(btn).join(''), '押すと辞書（マイタグ）に追加して入れます');
+    return h;
+  }
+  // ── 画風セット：作家タグと強さの組み合わせに名前を付けて保存し、まとめて差し替える ──
+  const wLabel = i => P.round(i.w) === 1 ? i.t : `${i.t} ${P.fmtW(i.w)}`;
+  function styleSetsHtml() {
+    const cur = S.pos.filter(i => P.isArtist(i.t)), sets = S.lib.stylesets;
+    if (!sets.length && !cur.length) {
+      return '<div class="group"><h3>画風セット</h3><p class="note">作家（絵師）タグを入れると、強さの組み合わせごと名前を付けて保存できます。絵師は上の検索から Danbooru で探せます。</p></div>';
+    }
+    const same = x => x.items.length === cur.length && x.items.every(a => cur.some(b => b.t === a.t && P.round(b.w) === P.round(a.w)));
+    const chip = x => `<span class="pchip user ${same(x) ? 'on' : ''}" data-sset="${esc(x.id)}" role="button" tabindex="0" title="${esc(x.items.map(wLabel).join(', '))}">${esc(x.name)}<span class="x" data-delsset="${esc(x.id)}" role="button" aria-label="${esc(x.name)} を削除">✕</span></span>`;
+    return `<div class="group"><h3>画風セット <small>作家タグと強さの組み合わせ・押すと差し替え</small></h3><div class="ssets">${sets.map(chip).join('')}`
+      + `${cur.length ? '<button class="pchip" data-ssave>＋ 今の作家タグを保存</button>' : ''}</div>`
+      + `${cur.length ? `<p class="note">今の作家タグ：${esc(cur.map(wLabel).join('、'))}（強さはタグの長押しで変えられます）</p>` : ''}</div>`;
+  }
+  function applyStyleSet(x) {
+    S.pos = S.pos.filter(i => !P.isArtist(i.t)).concat(x.items.map(i => Object.assign({}, i)));
+    x.items.forEach(i => markArtist(i.t, true));
+    renderPrompt(); renderPalette();
+    toast(`画風セット「${x.name}」に差し替えました`, 4000, { label: '元に戻す', fn: undo });
+  }
+  function saveStyleSet() {
+    const cur = S.pos.filter(i => P.isArtist(i.t));
+    if (!cur.length) { toast('作家タグが入っていません'); return; }
+    openPick('画風セットとして保存', `<p class="note">${esc(cur.map(wLabel).join('、'))}</p><form class="row" id="ssForm"><input class="input" id="ssName" placeholder="セットの名前（例：水彩ふんわり）" required><button class="btn primary" type="submit">保存</button></form>`, () => false);
+    $('#ssForm').addEventListener('submit', ev => {
+      ev.preventDefault();
+      const name = $('#ssName').value.trim(); if (!name) return;
+      const items = cur.map(x => ({ t: x.t, w: x.w }));
+      const old = S.lib.stylesets.find(x => x.name === name);
+      if (old) old.items = items; else S.lib.stylesets.push({ id: 's' + Date.now().toString(36), name, items });
+      libChanged(); renderPalette(); $('#dlgPick').close(); toast(old ? `「${name}」を上書きしました` : `「${name}」を保存しました`);
+    });
+    setTimeout(() => $('#ssName').focus(), 30);
+  }
+  const SAMP = {};
+  function sampHtml(t) {
+    const v = SAMP[t];
+    if (!v || v === 'busy') return '<span class="dan-ld">作例を読み込み中…</span>';
+    if (v === 'err' || !v.length) return '<span class="dan-ld">作例なし</span>';
+    return v.map(p => `<img src="${esc(Api.danImageUrl(p.thumb))}" alt="" loading="lazy">`).join('');
+  }
+  async function loadSamp(t) {
+    if (SAMP[t]) return;
+    SAMP[t] = 'busy';
+    try { SAMP[t] = (await Api.danSamples(t)).items || []; } catch (e) { SAMP[t] = 'err'; }
+    $$('[data-samp]').forEach(el => { if (el.dataset.samp === t) el.innerHTML = sampHtml(t); });
   }
   async function searchDanbooru(q) {
     DAN = { q, items: null, busy: true, error: '' }; renderPalette();
@@ -354,6 +422,7 @@
   // Danbooru の結果を初めて使うとき、マイタグとして辞書に登録する
   function adoptDan(b) {
     const en = b.dataset.en, cat = b.dataset.cat;
+    if (b.classList.contains('dan') && DAN.items && DAN.items.some(it => it.t === en && it.cat === 'style')) markArtist(en, true);
     if (!b.classList.contains('dan') || !cat || P.lookup(en)) return;
     const ja = b.dataset.ja || en, id = catOf(cat) || cat === 'character' ? cat : 'other';
     S.lib.mytags[id] = (S.lib.mytags[id] || []).concat([[en, ja]]);
@@ -433,6 +502,8 @@
     });
   }
   function renderPrompt() {
+    const na = P.takeNewArtists();
+    if (na.length) { S.lib.artists = Array.from(new Set(S.lib.artists.concat(na))); libChanged(); }
     trackUndo();
     renderCats(); markPalette(); renderChips(); renderOut(); renderGen(); persistPrompt();
     renderWarn(); syncUndo(); renderNegsets();
@@ -578,7 +649,7 @@
         S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], notes: {}, favs: [] }, remote);
         if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
         fixLib(); renderNegsets();
-        P.setHidden(S.lib.hidden);
+        P.setHidden(S.lib.hidden); P.setArtists(S.lib.artists);
         save('lib', S.lib); indexMyTags(); renderPresets(); renderCats(); renderPalette(); renderPrompt();
       } else if (S.lib.updated > ((remote && remote.updated) || 0)) {
         await Api.saveLibrary(S.lib);
@@ -628,6 +699,8 @@
     $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora || grp; $('#tagHide').hidden = lora || grp;
     $('#tagGroup').hidden = lora;
     $('#tagFav').hidden = lora || grp;
+    $('#tagArtist').hidden = lora || grp;
+    $('#tagArtist').textContent = P.isArtist(t) ? '作家タグとして扱うのをやめる' : '作家（絵師）タグとして扱う';
     $('#tagFav').textContent = S.lib.favs.includes(t) ? '★ お気に入りから外す' : '☆ お気に入りに入れる';
     $('#tagGroup').textContent = grp ? 'ランダム枠の候補を編集' : 'ランダム枠にする（生成ごとに候補から1つを選ぶ）';
     const disp = P.ordered(S[type], S.opt.sort), di = disp.findIndex(x => x.t === t);
@@ -669,6 +742,12 @@
     const on = toggleTagFav(tagCtx.t);
     $('#tagFav').textContent = on ? '★ お気に入りから外す' : '☆ お気に入りに入れる';
     toast(on ? 'お気に入りに入れました（タグ一覧の「★ お気に入り」に並びます）' : 'お気に入りから外しました');
+  });
+  $('#tagArtist').addEventListener('click', () => {
+    const on = !P.isArtist(tagCtx.t);
+    markArtist(tagCtx.t, on); renderPrompt(); renderPalette();
+    $('#tagArtist').textContent = on ? '作家タグとして扱うのをやめる' : '作家（絵師）タグとして扱う';
+    toast(on ? '作家タグにしました（書き方は設定で変えられます）' : '作家タグとして扱うのをやめました');
   });
   $('#tagMine').addEventListener('click', () => { const t = tagCtx.t; $('#dlgTag').close(); registerMyTag(t); });
   $('#tagMove').addEventListener('click', e => {
@@ -842,7 +921,75 @@
       + tg('ad', g.ad, '顔・手の補正', '顔や手を見つけて描き直します（ADetailer）')
       + tg('seed', g.seed >= 0, g.seed >= 0 ? `シード固定 ${g.seed}` : 'シード固定', 'シードを固定すると、タグを1つ変えたときの違いを比べられます')
       + `</div></div>`;
-    return i2iHtml(dock) + model + lora + aspects + count + finish;
+    return styleHtml(dock) + i2iHtml(dock) + model + lora + aspects + count + finish;
+  }
+  // ── 画風の参照（IP-Adapter）：選んだ絵の絵柄・色づかいを、これから描く絵に写す ──
+  function styleHtml(dock) {
+    const t = S.style; if (!t) return '';
+    if (!S.ipa && S.online) loadIpa();
+    const src = t.file ? Api.imageUrl(t.file, true) : t.image;
+    const img = `<img src="${esc(src)}" alt="">`;
+    const range = `<input type="range" min="0.1" max="1.2" step="0.05" value="${t.weight}" data-style aria-label="画風の強さ">`;
+    const note = `<div class="ipa-note" data-ipanote>${ipaNoteHtml()}</div>`;
+    if (dock) return `<div class="i2i style mini">${img}<span class="lab">画風 <b data-stylev>${P.fmtW(t.weight)}</b></span>${range}<button class="btn sm" data-act="styleOff" title="画風の参照をやめる">✕</button></div>${note}`;
+    return `<div class="i2i style">${img}<div class="i2i-b"><div class="lab">この絵の画風で描く<button class="btn sm" data-act="styleOff">やめる</button></div>
+      ${range}<div class="scale"><span>ほんのり</span><b data-stylev>${P.fmtW(t.weight)}</b><span>強く</span></div></div></div>${note}`;
+  }
+  const fmtMb = mb => mb >= 1000 ? (mb / 1000).toFixed(1) + 'GB' : mb + 'MB';
+  function ipaNoteHtml() {
+    const s = S.ipa;
+    if (!S.style || !s) return '';
+    if (s.error) return `<p class="note ng">${esc(s.error)}</p>`;
+    if (s.ready) return '';
+    const d = s.download || {};
+    if (d.running) {
+      const pct = Math.round((d.progress || 0) * 100);
+      return `<p class="note">IP-Adapter をホストPCに入れています… ${pct}%（${esc(d.stage || '')}）</p><div class="progress"><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+    }
+    if (s.restart_needed) return `<p class="note">IP-Adapter を入れました。<b>Forge を再起動</b>すると使えるようになります。</p><div class="row"><button class="btn sm" data-act="ipaCheck">もう一度確かめる</button></div>`;
+    const err = d.error ? `<p class="note ng">${esc(d.error)}</p>` : '';
+    if (s.can_install) {
+      return err + `<p class="note">画風を写すには、Forge に IP-Adapter を入れます（最初の1回だけ・ホストPCにダウンロード）。</p><div class="ipa-pick">`
+        + s.presets.map((p, i) => `<button class="btn sm ${i === 0 ? 'primary' : ''}" data-ipa="${esc(p.id)}">${esc(p.label)}${p.download_mb ? `・約 ${fmtMb(p.download_mb)}` : ''}</button>`).join('') + '</div>';
+    }
+    return err + `<p class="note ng">${esc(s.reason || 'IP-Adapter を使えません')}。${s.controlnet ? 'README の「画風の参照」の手順で入れてください。' : ''}</p>`;
+  }
+  let ipaTimer = null, ipaBusy = false;
+  async function loadIpa() {
+    if (ipaBusy || !S.online) return;
+    ipaBusy = true; clearTimeout(ipaTimer);
+    try { S.ipa = await Api.ipa(); } catch (e) { S.ipa = { error: e.message }; }
+    ipaBusy = false;
+    if (S.ipa.download && S.ipa.download.running) ipaTimer = setTimeout(loadIpa, 1500);
+    $$('[data-ipanote]').forEach(el => { el.innerHTML = ipaNoteHtml(); });
+  }
+  async function installIpa(id) {
+    try { S.ipa = await Api.ipaInstall(id); } catch (e) { toast(e.message, 4000); return; }
+    $$('[data-ipanote]').forEach(el => { el.innerHTML = ipaNoteHtml(); });
+    clearTimeout(ipaTimer); ipaTimer = setTimeout(loadIpa, 1000);
+  }
+  // 大きい画像は縮めて持っておく（IP-Adapter は小さく縮めて読むので、細かさは要らない）
+  function shrinkImage(dataUrl, max) {
+    return new Promise(res => {
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        try { res(c.toDataURL('image/jpeg', 0.9)); } catch (e) { res(dataUrl); }
+      };
+      im.onerror = () => res(dataUrl);
+      im.src = dataUrl;
+    });
+  }
+  async function useStyle(src) {
+    const st = src.file ? { file: src.file } : { image: await shrinkImage(src.image, 1024) };
+    st.weight = (S.style && S.style.weight) || load('styleWeight', 0.6);
+    S.style = st; save('style', S.style);
+    S.ipa = null; renderGen();
+    setView(mobile() ? 'gen' : S.view);
+    toast('この絵の画風で描きます。強さは生成画面で変えられます', 4000);
   }
   const hrOn = () => !!S.gen.hr && !S.i2i;
   const hrSize = v => Math.round(v * S.gen.hrScale / 8) * 8;
@@ -997,8 +1144,15 @@
       save('gen', S.gen); renderGen(); return;
     }
     if (e.target.matches('[data-i2i]') && S.i2i) { save('i2i', S.i2i); save('i2iDenoise', S.i2i.denoise); renderGen(); }
+    if (e.target.matches('[data-style]') && S.style) { save('style', S.style); save('styleWeight', S.style.weight); renderGen(); }
   });
   document.addEventListener('input', e => {
+    if (e.target.matches('[data-style]') && S.style) {
+      S.style.weight = P.round(parseFloat(e.target.value));
+      $$('[data-stylev]').forEach(b => { b.textContent = P.fmtW(S.style.weight); });
+      $$('[data-style]').forEach(r => { if (r !== e.target) r.value = S.style.weight; });
+      return;
+    }
     if (!e.target.matches('[data-i2i]') || !S.i2i) return;
     S.i2i.denoise = P.round(parseFloat(e.target.value));
     $$('[data-i2iv]').forEach(b => { b.textContent = P.fmtW(S.i2i.denoise); });
@@ -1032,6 +1186,8 @@
     if (tg) { toggleGen(tg.dataset.tg); return; }
     if (e.target.closest('[data-undo]')) { undo(); return; }
     if (e.target.closest('[data-redo]')) { redo(); return; }
+    const ip = e.target.closest('[data-ipa]');
+    if (ip) { installIpa(ip.dataset.ipa); return; }
     if (e.target.closest('[data-queue]')) { openQueue(); return; }
     const act = e.target.closest('[data-act]');
     if (act) {
@@ -1043,6 +1199,8 @@
       else if (k === 'retry') connect();
       else if (k === 'recReset') resetToRec();
       else if (k === 'settings') openSettings();
+      else if (k === 'styleOff') { S.style = null; save('style', null); renderGen(); toast('画風の参照をやめました'); }
+      else if (k === 'ipaCheck') { S.ipa = null; loadIpa(); }
       else if (k === 'i2iOff') { S.i2i = null; save('i2i', null); renderGen(); toast('画像から作り直すのをやめました'); }
       return;
     }
@@ -1073,6 +1231,7 @@
       ad_models: g.ad ? usableAdModels() : [],
     };
     if (S.i2i) Object.assign(body, { init_file: S.i2i.file, denoise: S.i2i.denoise, width: S.i2i.w, height: S.i2i.h });
+    if (S.style) Object.assign(body, S.style.file ? { ref_file: S.style.file } : { ref_image: S.style.image }, { ref_weight: S.style.weight });
     return body;
   }
   async function submitBody(body) {
@@ -1196,7 +1355,7 @@
     const none = !items.length && !S.pending.length;
     $('#queueList').innerHTML = items.length ? items.map(j => `<div class="qitem ${j.state}">
         <span class="qs">${st(j)}</span>
-        <span class="qp" title="${esc(j.prompt || '')}">${j.i2i ? '<b>画像から</b> ' : ''}${esc(j.prompt || '—')}</span>
+        <span class="qp" title="${esc(j.prompt || '')}">${j.i2i ? '<b>画像から</b> ' : ''}${j.ref ? '<b>画風</b> ' : ''}${esc(j.prompt || '—')}</span>
         <span class="qn">${j.count || 1} 枚${S.jobs.includes(j.id) || FINISHED.includes(j.state) ? '' : '・他の端末'}</span>
         ${FINISHED.includes(j.state) ? '' : `<button class="btn sm danger" data-qcancel="${esc(j.id)}">${j.state === 'running' ? '中断' : '取り消す'}</button>`}
       </div>`).join('') : none ? '<p class="empty">予約はありません。</p>' : '';
@@ -1312,6 +1471,7 @@
       ['日時', new Date(r.created * 1000).toLocaleString('ja-JP')], ['シード', r.seed], ['サイズ', `${r.width}×${r.height}`],
       ['モデル', r.model], ['サンプラー', `${r.sampler_name} / ${r.scheduler} / ${r.steps} steps / CFG ${r.cfg_scale}`],
     ].concat(fin ? [['仕上げ', fin]] : [], r.i2i ? [['作り直し', `画像から（変化の強さ ${r.i2i.denoise}）`]] : [],
+      r.ref ? [['画風の参照', `あり（強さ ${r.ref.weight}）`]] : [],
       r.template ? [['ランダム枠', r.template]] : [], [['ポジティブ', r.prompt], ['ネガティブ', r.negative_prompt || '—']]);
     $('#vFav').textContent = r.fav ? '★ お気に入り' : '☆ お気に入り';
     $('#vFav').classList.toggle('on', !!r.fav);
@@ -1335,6 +1495,7 @@
     }
     save('gen', g);
     if (S.i2i) { S.i2i = null; save('i2i', null); }
+    if (r.ref && r.ref.file) { S.style = { file: r.ref.file, weight: r.ref.weight }; save('style', S.style); }
     renderPrompt();
     $('#dlgView').close();
     setView(mobile() ? 'gen' : 'tags');
@@ -1593,6 +1754,10 @@
         ${IM.meta.loras.length ? `<p class="note">使った LoRA：${IM.meta.loras.map(l => `<code>${esc(l.name)}</code>`).join('、')}</p>` : ''}
         <div class="row"><button class="btn primary" data-im="meta-all">プロンプトと設定を読み込む</button><button class="btn" data-im="meta-prompt">プロンプトだけ読み込む</button></div></section>`;
     }
+    // 画風を写す（IP-Adapter）
+    h += `<section><h3>この絵の画風で描く</h3>
+      <p class="note">絵柄・色づかい・塗りを、これから生成する絵に写します（IP-Adapter）。描く内容はタグで決めます。</p>
+      <div class="row"><button class="btn" data-im="style">画風の参照に使う</button></div></section>`;
     // 2. 推定したタグ
     const t = IM.tagger || {};
     h += '<section><h3>画像から推定したタグ</h3>';
@@ -1695,6 +1860,7 @@
     if (c) { openExternal(`https://${c.dataset.host}/models/${c.dataset.civ}`); return; }
     const b = e.target.closest('[data-im]'); if (!b) return;
     const k = b.dataset.im;
+    if (k === 'style') { const src = IM.src; $('#dlgImage').close(); useStyle(src); return; }
     if (k === 'dl') downloadTagger();
     else if (k === 'civ') searchCivitai();
     else if (k === 'sel-all') { IM.tags.character.concat(IM.tags.general).forEach(([t]) => IM.sel.add(t)); renderImage(); }
@@ -1862,6 +2028,15 @@
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => pal.addEventListener(ev, lpCancel));
   pal.addEventListener('scroll', lpCancel, { passive: true });
   pal.addEventListener('click', e => {
+    const ds = e.target.closest('[data-delsset]');
+    if (ds) {
+      const x = S.lib.stylesets.find(s => s.id === ds.dataset.delsset);
+      S.lib.stylesets = S.lib.stylesets.filter(s => s !== x); libChanged(); renderPalette();
+      toast(`画風セット「${x ? x.name : ''}」を削除しました`); return;
+    }
+    const ss = e.target.closest('[data-sset]');
+    if (ss) { const x = S.lib.stylesets.find(s => s.id === ss.dataset.sset); if (x) applyStyleSet(x); return; }
+    if (e.target.closest('[data-ssave]')) { saveStyleSet(); return; }
     const dq = e.target.closest('[data-dan]');
     if (dq) { searchDanbooru(dq.dataset.dan); return; }
     const uq = e.target.closest('[data-unhide-q]');
@@ -1912,7 +2087,7 @@
     if (c && S[c.dataset.clear].length) { S[c.dataset.clear] = []; renderPrompt(); toast('クリアしました', 5000, { label: '元に戻す', fn: undo }); }
   });
   ['optSort', 'optUnderscore', 'optBreak'].forEach(id => $('#' + id).addEventListener('change', () => {
-    S.opt = { sort: $('#optSort').checked, underscore: $('#optUnderscore').checked, brk: $('#optBreak').checked };
+    S.opt = { sort: $('#optSort').checked, underscore: $('#optUnderscore').checked, brk: $('#optBreak').checked, artist: S.opt.artist || 'raw' };
     save('opt', S.opt); renderPrompt();
   }));
   $('#trayOpen').addEventListener('click', openSheet);
@@ -2067,6 +2242,7 @@
   $('#vDelete').addEventListener('click', deleteCurrent);
   $('#vFav').addEventListener('click', () => toggleFav(vList[vIdx]));
   $('#vI2i').addEventListener('click', () => startI2i(vList[vIdx]));
+  $('#vStyle').addEventListener('click', () => { const r = vList[vIdx]; $('#dlgView').close(); useStyle({ file: r.file }); });
   $('#vInspect').addEventListener('click', () => { const r = vList[vIdx]; $('#dlgView').close(); openImage({ file: r.file }); });
   $('#galFav').addEventListener('click', () => { S.galFav = !S.galFav; S.galSel = null; loadGallery(true); });
   $('#galSel').addEventListener('click', () => setGalSel(true));
@@ -2163,6 +2339,8 @@
 
   // ── 起動 ──
   if (S.cat !== 'fav' && !catOf(S.cat)) S.cat = 'quality';
+  $('#optArtist').value = S.opt.artist || 'raw';
+  $('#optArtist').addEventListener('change', e => { S.opt.artist = e.target.value; save('opt', S.opt); renderPrompt(); });
   $('#optSort').checked = S.opt.sort; $('#optUnderscore').checked = S.opt.underscore; $('#optBreak').checked = S.opt.brk;
   $('#app').classList.toggle('blur', !!S.prefs.blur);
   $('#enToggle').setAttribute('aria-pressed', String(!!S.prefs.en));

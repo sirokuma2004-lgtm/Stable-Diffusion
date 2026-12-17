@@ -74,14 +74,22 @@
     return `${b}/api/catalog/img/${encodeURIComponent(name)}${conn.key ? '?k=' + encodeURIComponent(conn.key) : ''}`;
   }
 
+  function danImageUrl(u) {
+    const b = base() || '';
+    return `${b}/api/danbooru/img?u=${encodeURIComponent(u)}${conn.key ? '&k=' + encodeURIComponent(conn.key) : ''}`;
+  }
+
   window.Api = {
-    isAndroid, servedByHost, configured, setConn, normalizeBase, ApiError, imageUrl, catalogImageUrl,
+    isAndroid, servedByHost, configured, setConn, normalizeBase, ApiError, imageUrl, catalogImageUrl, danImageUrl,
     get conn() { return Object.assign({}, conn); },
     ping: () => req('/api/ping', { timeout: 6000 }),
     info: () => req('/api/info', { timeout: 20000 }),
     catalog: () => req('/api/catalog', { timeout: 30000 }),
     usage: () => req('/api/usage', { timeout: 20000 }),
     danbooru: q => req('/api/danbooru/search?q=' + encodeURIComponent(q), { timeout: 60000 }),
+    danSamples: tag => req('/api/danbooru/samples?tag=' + encodeURIComponent(tag), { timeout: 30000 }),
+    ipa: () => req('/api/ipa', { timeout: 20000 }),
+    ipaInstall: id => req('/api/ipa/install', { method: 'POST', body: { id } }),
     loras: refresh => req('/api/loras' + (refresh ? '?refresh=1' : ''), { timeout: 30000 }),
     generate: params => req('/api/generate', { method: 'POST', body: params }),
     job: id => req('/api/jobs/' + encodeURIComponent(id), { timeout: 10000 }),

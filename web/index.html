@@ -144,6 +144,7 @@
     <div class="row2"><button class="btn" id="tagFlip"></button><button class="btn danger" id="tagRemove">外す</button></div>
     <div class="row2" id="tagMove"><button class="btn sm" data-mv="-1">← 前へ</button><button class="btn sm" data-mv="1">後ろへ →</button></div>
     <button class="btn" id="tagFav">☆ お気に入りに入れる</button>
+    <button class="btn" id="tagArtist">作家（絵師）タグとして扱う</button>
     <button class="link" id="tagGroup">ランダム枠にする（生成ごとに候補から1つを選ぶ）</button>
     <button class="link" id="tagMine">カテゴリ・日本語名を設定してマイタグに登録</button>
     <button class="link" id="tagHide">このタグを一覧から消す</button>
@@ -185,6 +186,12 @@
       <h3>プロンプトの書き出し</h3>
       <label class="ck big"><input type="checkbox" id="optUnderscore">タグのアンダースコアを空白にする</label>
       <label class="ck big"><input type="checkbox" id="optBreak">カテゴリのまとまりごとに BREAK を入れる</label>
+      <label class="field-l">作家（絵師）タグの書き方
+        <select class="input" id="optArtist">
+          <option value="raw">そのまま（wlop）… Illustrious・NoobAI 系の多く</option>
+          <option value="artist">artist: を付ける（artist:wlop）</option>
+          <option value="by">by を付ける（by wlop）… SD1.5・SDXL 系の多く</option>
+        </select></label>
     </section>
     <section>
       <h3>自分のカテゴリ</h3>
@@ -275,6 +282,7 @@
       <button class="btn primary" id="vReuse">この設定を再利用</button>
       <button class="btn" id="vReuseSeed">シードも固定して再利用</button>
       <button class="btn" id="vI2i">この画像から作り直す</button>
+      <button class="btn" id="vStyle">この絵の画風で描く</button>
       <button class="btn" id="vInspect">タグ・LoRA を調べる</button>
       <button class="btn" id="vFav">☆ お気に入り</button>
       <button class="btn" id="vSave">端末に保存</button>

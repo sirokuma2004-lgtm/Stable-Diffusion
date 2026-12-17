@@ -405,6 +405,7 @@ class Jobs:
     def __init__(self, forge: Forge, history: History):
         self.forge = forge
         self.history = history
+        self.ipa: "Ipa | None" = None
         self.q: queue.Queue[str] = queue.Queue()
         self.jobs: dict[str, dict] = {}
         self.order: list[str] = []
@@ -413,6 +414,9 @@ class Jobs:
         threading.Thread(target=self._worker, daemon=True).start()
 
     def submit(self, params: dict) -> str:
+        if params.get("ref_image") and self.ipa:
+            # 参照画像は先に保存しておき、以降はファイル名で扱う
+            params["ref_file"] = self.ipa.save_ref(str(params.pop("ref_image")))
         jid = uuid.uuid4().hex[:12]
         count = max(1, min(16, int(params.get("batch_size", 1))))
         with self.lock:
@@ -436,6 +440,7 @@ class Jobs:
         out = {k: j[k] for k in ("id", "state", "results", "error", "count", "created")}
         out["prompt"] = (p.get("prompt") or "")[:160]
         out["i2i"] = bool(p.get("init_file"))
+        out["ref"] = bool(p.get("ref_file"))
         if j["state"] == "queued":
             out["queue_pos"] = sum(1 for o in self.order if self.jobs[o]["state"] in ("queued", "running")
                                    and self.order.index(o) < self.order.index(j["id"]))
@@ -553,8 +558,16 @@ class Jobs:
         if p.get("scheduler"):
             payload["scheduler"] = p["scheduler"]
         ad = [m for m in (p.get("ad_models") or []) if isinstance(m, str) and m]
+        scripts = {}
         if ad:
-            payload["alwayson_scripts"] = {"ADetailer": {"args": [True, False] + [{"ad_model": m} for m in ad]}}
+            scripts["ADetailer"] = {"args": [True, False] + [{"ad_model": m} for m in ad]}
+        if p.get("ref_file") and self.ipa:
+            ref = self.history.resolve(str(p["ref_file"]))
+            if not ref:
+                raise ValueError("画風の参照画像が見つかりません（削除された可能性があります）")
+            scripts["ControlNet"] = {"args": [self.ipa.unit(ref, float(p.get("ref_weight", 0.6)))]}
+        if scripts:
+            payload["alwayson_scripts"] = scripts
         if p.get("init_file"):
             src = self.history.resolve(str(p["init_file"]))
             if not src:
@@ -625,6 +638,8 @@ class Jobs:
                                  "base": [payload["width"], payload["height"]]}
                 if p.get("ad_models"):
                     rec["ad"] = p["ad_models"]
+                if p.get("ref_file"):
+                    rec["ref"] = {"file": p["ref_file"], "weight": float(p.get("ref_weight", 0.6))}
                 if p.get("init_file"):
                     rec["i2i"] = {"from": p["init_file"], "denoise": payload["denoising_strength"]}
                 if wild:
@@ -632,6 +647,228 @@ class Jobs:
                 r = self.history.add(png, rec)
                 with self.lock:
                     j["results"].append(r)
+
+
+# ─────────────────────────── 画風の参照（IP-Adapter） ───────────────────────────
+
+HF = "https://huggingface.co/"
+# Forge の ControlNet（組み込み）で使う IP-Adapter。ファイルは Forge の models/ControlNet に、
+# 画像を読むためのエンコーダは models/ControlNetPreprocessor に置く（Forge が探す場所と名前に合わせる）
+IPA_ENCODERS = {
+    "CLIP-ViT-bigG (IPAdapter)": {"file": "CLIP-ViT-bigG.safetensors", "size": 3689912664,
+                                  "sha256": "657723e09f46a7c3957df651601029f66b1748afb12b419816330f16ed45d64d",
+                                  "url": HF + "h94/IP-Adapter/resolve/main/sdxl_models/image_encoder/model.safetensors"},
+    "CLIP-ViT-H (IPAdapter)": {"file": "CLIP-ViT-H-14.safetensors", "size": 2528373448,
+                               "sha256": "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030",
+                               "url": HF + "h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors"},
+}
+IPA_PRESETS = [
+    {"id": "noob", "label": "NoobAI 用（Illustrious・NoobAI 系のアニメ絵向け）",
+     "file": "ip-adapter_noob-mark1.safetensors", "size": 1405172056,
+     "sha256": "5cdb6a00be1b12579745b5bed0c7b83f0869073d8a864fa8cd50a9356601919a",
+     "url": HF + "subby2006/noob-ipa/resolve/main/noobIPAMARK1_mark1.safetensors",
+     "module": "CLIP-ViT-bigG (IPAdapter)"},
+    {"id": "plus", "label": "SDXL 標準（Plus・写実寄りのモデル向け）",
+     "file": "ip-adapter-plus_sdxl_vit-h.safetensors", "size": 847517512,
+     "sha256": "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581",
+     "url": HF + "h94/IP-Adapter/resolve/main/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors",
+     "module": "CLIP-ViT-H (IPAdapter)"},
+]
+IPA_NAME = re.compile(r"ip[-_ ]?adapter|(?<![a-z])ipa(?![a-z])", re.I)
+
+
+def ipa_module_for(name: str) -> str:
+    """モデル名から、組み合わせるエンコーダを決める（vit-h と書かれたもの以外の SDXL 用は bigG）"""
+    n = name.lower()
+    for p in IPA_PRESETS:
+        if Path(p["file"]).stem.lower() in n:
+            return p["module"]
+    if "noob" in n:
+        return "CLIP-ViT-bigG (IPAdapter)"
+    if "vit-h" in n or "vit_h" in n or "sd15" in n or "sd_15" in n:
+        return "CLIP-ViT-H (IPAdapter)"
+    return "CLIP-ViT-bigG (IPAdapter)"
+
+
+class Ipa:
+    def __init__(self, cfg: Config, forge: Forge):
+        self.cfg = cfg
+        self.forge = forge
+        self.dl = {"running": False, "id": None, "progress": 0.0, "stage": "", "error": None, "done": None}
+
+    # ── Forge の場所 ──
+    def forge_is_local(self) -> bool:
+        host = (urllib.parse.urlsplit(self.forge.url).hostname or "").lower()
+        return host in ("127.0.0.1", "localhost", "::1", "0.0.0.0") or host in local_addresses()
+
+    def models_dir(self) -> Path | None:
+        """Forge の models フォルダ。設定に無ければ、LoRA とモデルの置き場所からたどる"""
+        if self.cfg.data.get("forge_models_dir"):
+            p = Path(self.cfg.data["forge_models_dir"]).expanduser()
+            return p if p.is_dir() else None
+        if not self.forge_is_local():
+            return None
+        paths = []
+        try:
+            paths += [m.get("filename") for m in self.forge.models_raw()]
+        except ForgeError:
+            pass
+        try:
+            paths += [l.get("path") for l in self.forge.loras_raw()]
+        except ForgeError:
+            pass
+        for s in paths:
+            if not s:
+                continue
+            for d in Path(s).parents:
+                if d.name.lower() == "models" and (d / "ControlNet").is_dir():
+                    return d
+        return None
+
+    # ── 状態 ──
+    def _forge_lists(self) -> tuple[list, list] | None:
+        try:
+            models = (self.forge.call("/controlnet/model_list", timeout=10) or {}).get("model_list") or []
+            modules = (self.forge.call("/controlnet/module_list", timeout=10) or {}).get("module_list") or []
+            return models, modules
+        except ForgeError:
+            return None
+
+    def lists(self, fresh=False):
+        if fresh:
+            self.forge._cache.pop("ipa_lists", None)
+        return self.forge.cached("ipa_lists", self._forge_lists, ttl=30)
+
+    def choose(self, fresh=False) -> tuple[str, str] | None:
+        """Forge に入っている IP-Adapter から、使うものを選ぶ（NoobAI 用 → SDXL 用 → その他）"""
+        got = self.lists(fresh)
+        if not got:
+            return None
+        models, modules = got
+        cands = [m for m in models if m != "None" and IPA_NAME.search(m)]
+        if not cands:
+            return None
+
+        def rank(m):
+            n = m.lower()
+            return (0 if "noob" in n else 1 if "sdxl" in n else 2 if "sd15" not in n else 3, n)
+        for m in sorted(cands, key=rank):
+            mod = ipa_module_for(m)
+            if not modules or mod in modules:
+                return mod, m
+        return None
+
+    def status(self) -> dict:
+        got = self.lists(fresh=not self.dl["running"])
+        d = self.models_dir()
+        presets = []
+        names = [m.lower() for m in (got[0] if got else [])]
+        for p in IPA_PRESETS:
+            stem = Path(p["file"]).stem.lower()
+            enc = IPA_ENCODERS[p["module"]]
+            on_disk = bool(d and (d / "ControlNet" / p["file"]).is_file())
+            enc_disk = bool(d and (d / "ControlNetPreprocessor" / enc["file"]).is_file())
+            need = (0 if on_disk else p["size"]) + (0 if enc_disk else enc["size"])
+            presets.append({"id": p["id"], "label": p["label"], "in_forge": any(stem in n for n in names),
+                            "on_disk": on_disk, "download_mb": round(need / 1e6)})
+        ch = self.choose()
+        restart = (not ch) and any(p["on_disk"] for p in presets)
+        reason = ""
+        if not got:
+            reason = "Forge の ControlNet が見つかりません（Forge を起動してください）"
+        elif not d:
+            reason = ("Forge が別の PC で動いているため、このアプリからは入れられません" if not self.forge_is_local()
+                      else "Forge の models フォルダが見つかりません")
+        return {"controlnet": bool(got), "ready": bool(ch), "model": ch[1] if ch else None, "module": ch[0] if ch else None,
+                "presets": presets, "can_install": bool(got and d), "reason": reason, "restart_needed": restart,
+                "dir": str(d) if d else None, "download": dict(self.dl)}
+
+    # ── 導入 ──
+    def install(self, pid: str) -> dict:
+        p = next((x for x in IPA_PRESETS if x["id"] == pid), None)
+        if not p:
+            raise ValueError("知らないモデルです")
+        if self.dl["running"]:
+            return self.status()
+        d = self.models_dir()
+        if not d:
+            raise ValueError("Forge の models フォルダが見つからないため、入れられません")
+        enc = IPA_ENCODERS[p["module"]]
+        todo = [(p["url"], d / "ControlNet" / p["file"], p["size"], p["sha256"], "IP-Adapter 本体"),
+                (enc["url"], d / "ControlNetPreprocessor" / enc["file"], enc["size"], enc["sha256"], "画像を読むエンコーダ")]
+        todo = [t for t in todo if not t[1].is_file()]
+        self.dl = {"running": True, "id": pid, "progress": 0.0, "stage": "", "error": None, "done": None}
+        threading.Thread(target=self._download, args=(todo,), daemon=True).start()
+        return self.status()
+
+    def _download(self, todo: list):
+        import hashlib
+        total = sum(t[2] for t in todo) or 1
+        base = 0
+        try:
+            for url, dest, size, sha, stage in todo:
+                self.dl["stage"] = stage
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                part = dest.with_name(dest.name + ".part")
+                h = hashlib.sha256()
+                req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}/{VERSION}"})
+                with urllib.request.urlopen(req, timeout=60) as r, part.open("wb") as f:
+                    got = 0
+                    while True:
+                        chunk = r.read(1 << 20)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        h.update(chunk)
+                        got += len(chunk)
+                        self.dl["progress"] = min(0.999, (base + got) / total)
+                if h.hexdigest() != sha:
+                    part.unlink(missing_ok=True)
+                    raise ValueError(f"{stage}の中身が公開元と一致しません（壊れたか、差し替えられています）")
+                part.replace(dest)
+                base += size
+            self.forge._cache.pop("ipa_lists", None)
+            self.dl = {"running": False, "id": self.dl["id"], "progress": 1.0, "stage": "", "error": None, "done": time.time()}
+        except Exception as e:  # noqa: BLE001
+            log.exception("IP-Adapter をダウンロードできませんでした")
+            self.dl = {"running": False, "id": self.dl["id"], "progress": 0.0, "stage": "", "error": f"ダウンロードできませんでした: {e}", "done": None}
+
+    # ── 生成 ──
+    def save_ref(self, data_url: str) -> str:
+        """参照画像を保存して、出力フォルダからの相対パスを返す（同じ画像は同じ名前）"""
+        import hashlib
+        raw = base64.b64decode(data_url.split(",", 1)[-1])
+        if len(raw) > 40_000_000:
+            raise ValueError("参照画像が大きすぎます")
+        name = hashlib.sha1(raw).hexdigest()[:16]
+        d = self.cfg.output_dir / "refs"
+        d.mkdir(parents=True, exist_ok=True)
+        if Image is not None:
+            import io
+            out = d / (name + ".jpg")
+            if not out.exists():
+                with Image.open(io.BytesIO(raw)) as im:
+                    im = im.convert("RGB")
+                    im.thumbnail((1024, 1024))
+                    im.save(out, "JPEG", quality=92)
+        else:
+            out = d / (name + (".png" if raw[:4] == b"\x89PNG" else ".jpg"))
+            if not out.exists():
+                out.write_bytes(raw)
+        return "refs/" + out.name
+
+    def unit(self, src: Path, weight: float) -> dict:
+        ch = self.choose(fresh=True)
+        if not ch:
+            st = self.status()
+            if st["restart_needed"]:
+                raise ValueError("IP-Adapter は入っていますが、Forge がまだ読み込んでいません。Forge を再起動してください")
+            raise ValueError("Forge に IP-Adapter が入っていません（生成画面の「画風の参照」から入れられます）")
+        module, model = ch
+        return {"enabled": True, "module": module, "model": model, "weight": max(0.0, min(1.5, weight)),
+                "image": base64.b64encode(src.read_bytes()).decode("ascii"),
+                "resize_mode": "Crop and Resize", "control_mode": "Balanced",
+                "guidance_start": 0.0, "guidance_end": 1.0, "pixel_perfect": False, "processor_res": 512}
 
 
 # ─────────────────────────── タグ辞書の配信 ───────────────────────────
@@ -912,6 +1149,47 @@ class Danbooru:
         return {"items": [{"t": t["name"].replace("_", " "), "count": t.get("post_count") or 0,
                            "cat": DAN_CATS[t["category"]], "ja": ja.get(t["name"], "")} for t in found]}
 
+    def samples(self, tag: str, n: int = 3) -> dict:
+        """絵師などのタグの作例（全年齢・評価の高い順）。小さいサムネの URL だけ返す"""
+        name = re.sub(r"\s+", "_", tag.strip().lower())
+        if not name or MINOR_TAG.search(name):
+            return {"items": []}
+        posts = self._get("/posts.json", {"tags": f"{name} rating:g order:score", "limit": 12,
+                                          "only": "id,rating,tag_string,media_asset"}) or []
+        out = []
+        for p in posts if isinstance(posts, list) else []:
+            if p.get("rating") != "g" or MINOR_TAG.search(p.get("tag_string") or ""):
+                continue
+            v = {x.get("type"): x.get("url") for x in (p.get("media_asset") or {}).get("variants") or []}
+            u = v.get("360x360") or v.get("180x180")
+            if u and u.startswith("https://cdn.donmai.us/"):
+                out.append({"id": p["id"], "thumb": u})
+            if len(out) >= n:
+                break
+        return {"items": out}
+
+    THUMB_URL = re.compile(r"^https://cdn\.donmai\.us/(180x180|360x360)/[0-9a-f]{2}/[0-9a-f]{2}/([0-9a-f]{32})\.(jpg|png|webp)$")
+
+    def thumb(self, url: str) -> Path | None:
+        """作例のサムネを取ってきて手元に置く（端末からは Danbooru に直接つながなくてよい）"""
+        m = self.THUMB_URL.match(url)
+        if not m:
+            return None
+        d = data_dir() / "danbooru"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / f"{m.group(2)}_{m.group(1)}.{m.group(3)}"
+        if not p.exists():
+            req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}/{VERSION}"})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    data = r.read(3_000_000)
+            except Exception as e:  # noqa: BLE001
+                raise RuntimeError(f"作例を取得できませんでした（{e}）") from e
+            tmp = p.with_name(p.name + ".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(p)
+        return p
+
 # ─────────────────────────── モデル・LoRA の作例と特徴 ───────────────────────────
 
 def file_sha256(path: Path) -> str:
@@ -1163,7 +1441,7 @@ def is_tailscale(ip: str) -> bool:
 # ─────────────────────────── HTTP ───────────────────────────
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-        ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".json": "application/json", ".ico": "image/x-icon",
+        ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml", ".json": "application/json", ".ico": "image/x-icon",
         ".webmanifest": "application/manifest+json"}
 
 
@@ -1180,6 +1458,8 @@ class App:
         self.civitai = Civitai()
         self.danbooru = Danbooru()
         self.catalog = Catalog(self.forge, self.history, self.civitai)
+        self.ipa = Ipa(self.cfg, self.forge)
+        self.jobs.ipa = self.ipa
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1326,7 +1606,7 @@ class Handler(BaseHTTPRequestHandler):
                 "models": forge.get("models", []), "samplers": forge.get("samplers", []),
                 "schedulers": forge.get("schedulers", []), "current_model": forge.get("current_model", ""),
                 "upscalers": forge.get("upscalers", []), "ad_models": forge.get("ad_models", []),
-                "features": ["queue", "hires", "adetailer", "img2img", "wildcard", "fav", "dict", "inspect", "civitai", "catalog"],
+                "features": ["queue", "hires", "adetailer", "img2img", "wildcard", "fav", "dict", "inspect", "civitai", "catalog", "ipa"],
             })
         if path == "/api/loras" and method == "GET":
             return self.send_json({"items": app.forge.loras(bool(q.get("refresh")))})
@@ -1339,7 +1619,10 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_json()
             if not str(body.get("prompt", "")).strip():
                 return self.error(400, "プロンプトが空です")
-            return self.send_json({"job_id": app.jobs.submit(body)})
+            try:
+                return self.send_json({"job_id": app.jobs.submit(body)})
+            except ValueError as e:
+                return self.error(400, str(e))
         if path == "/api/jobs" and method == "GET":
             return self.send_json({"items": app.jobs.list()})
         if path.startswith("/api/jobs/") and method == "GET":
@@ -1362,6 +1645,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(app.danbooru.search((q.get("q") or [""])[0][:80]))
             except RuntimeError as e:
                 return self.error(502, str(e))
+        if path == "/api/danbooru/samples" and method == "GET":
+            try:
+                return self.send_json(app.danbooru.samples((q.get("tag") or [""])[0][:120]))
+            except RuntimeError as e:
+                return self.error(502, str(e))
+        if path == "/api/danbooru/img" and method == "GET":
+            try:
+                p = app.danbooru.thumb((q.get("u") or [""])[0])
+            except RuntimeError as e:
+                return self.error(502, str(e))
+            return self.send_file(p, "private, max-age=2592000") if p else self.error(404, "見つかりません")
+        if path == "/api/ipa" and method == "GET":
+            return self.send_json(app.ipa.status())
+        if path == "/api/ipa/install" and method == "POST":
+            try:
+                return self.send_json(app.ipa.install(str(self.read_json().get("id") or "")))
+            except ValueError as e:
+                return self.error(400, str(e))
         if path == "/api/usage" and method == "GET":
             return self.send_json({"tags": app.history.usage()})
         if path == "/api/history/delete" and method == "POST":

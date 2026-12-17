@@ -63,7 +63,17 @@ set COMMANDLINE_ARGS=--api
 
 - **タグ**：タップ（クリック）でポジティブ、長押し（PCは右クリック）でネガティブに入ります。もう一度押すと外れます。
 - **検索**：日本語でも英語でも探せます。約5千5百語のタグ辞書（Danbooru のタグを選り抜いたもの。すべて日本語名付き）から候補を出します。辞書にない語は、英語のタグで入力すればそのまま使えます。
-- **Danbooru で探す**：検索欄で探したあと、結果の下の「〇〇を Danbooru で探す」を押すと、辞書に無いキャラ・作品・絵師などを Danbooru から探します（日本語の名前でも、空白なしの英語でも探せます）。押したタグはマイタグとして辞書に追加され、そのままプロンプトに入ります。問い合わせはホストPCから行います。
+- **Danbooru で探す**：検索欄で探したあと、結果の下の「〇〇を Danbooru で探す」を押すと、辞書に無いキャラ・作品・絵師などを Danbooru から探します（日本語の名前でも、空白なしの英語でも探せます）。押したタグはマイタグとして辞書に追加され、そのままプロンプトに入ります。絵師には作例のサムネイル（全年齢・評価の高い順に3枚）が付くので、絵柄を見て選べます。問い合わせはホストPCから行います。
+- **作家（絵師）タグ**：Danbooru で探して入れた絵師は「作家タグ」として扱います。ほかのタグも、選んだタグのメニューの「作家（絵師）タグとして扱う」で作家タグにできます。書き方は ⚙ の「作家（絵師）タグの書き方」で「そのまま（`wlop`）」「`artist:wlop`」「`by wlop`」から選べます（Illustrious・NoobAI 系の多くは「そのまま」、モデルによっては `artist:` 付きのほうが効きます）。貼り付けたプロンプトの `artist:名前` は、作家タグとして読み込みます。複数の作家を混ぜるときは、それぞれの強さ（長押し）を 0.5〜0.9 くらいにすると混ざりやすくなります。
+- **画風セット**：タグ一覧の「スタイル」の先頭で、今の作家タグと強さの組み合わせを「＋ 今の作家タグを保存」で名前を付けて残せます。セットを押すと、プロンプトの作家タグをまとめて差し替えます（ほかのタグはそのまま）。
+- **画風の参照（IP-Adapter）**：「画像から読み取る」で画像を選んで「画風の参照に使う」を押すか、ギャラリーのビューアで「この絵の画風で描く」を押すと、その絵の絵柄・色づかい・塗りを、これから生成する絵に写します。描く内容はタグで決めます。強さ（0.1〜1.2）は生成画面のスライダーで変えられます（0.5〜0.8 くらいが目安。強すぎると元の絵の構図まで似てきます）。
+  - Forge の ControlNet（Forge に最初から入っています）と IP-Adapter のモデルを使います。モデルが無いときは、生成画面の案内から、ホストPCの Forge の `models\ControlNet`（本体）と `models\ControlNetPreprocessor`（画像を読むエンコーダ）にダウンロードできます。ダウンロードしたファイルは、公開元と同じ中身か（SHA-256）を確かめてから置きます。
+  - 「NoobAI 用」（Illustrious・NoobAI 系のアニメ絵向け。本体 約1.4GB＋エンコーダ 約3.7GB）と「SDXL 標準」（Plus。本体 約0.85GB＋エンコーダ 約2.5GB）から選べます。waiIllustrious などの Illustrious 系なら「NoobAI 用」がおすすめです。
+  - 入れ終わったら **Forge を再起動**してください（Forge は起動時にしかモデルの一覧を読みません）。生成画面の「もう一度確かめる」で使えるようになったかを確認できます。
+  - Forge が別のPCで動いているときは自動で入れられません。次のファイルを Forge のフォルダに置いて、Forge を再起動してください。
+    - NoobAI 用：[noobIPAMARK1_mark1.safetensors](https://huggingface.co/subby2006/noob-ipa/resolve/main/noobIPAMARK1_mark1.safetensors) を `models\ControlNet\ip-adapter_noob-mark1.safetensors` に、[image_encoder（bigG）](https://huggingface.co/h94/IP-Adapter/resolve/main/sdxl_models/image_encoder/model.safetensors) を `models\ControlNetPreprocessor\CLIP-ViT-bigG.safetensors` に
+    - SDXL 標準：[ip-adapter-plus_sdxl_vit-h.safetensors](https://huggingface.co/h94/IP-Adapter/resolve/main/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors) を `models\ControlNet\` に、[image_encoder（ViT-H）](https://huggingface.co/h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors) を `models\ControlNetPreprocessor\CLIP-ViT-H-14.safetensors` に
+  - 参照に使った画像は `ピクチャ\PromptAtelier\refs\` に保存し、ギャラリーの「この設定を再利用」で参照ごと呼び戻せます。
 - **よく使う順**：タグの一覧（カテゴリ・辞書のタグ・作品とキャラ・検索結果・お気に入り）は、これまでの生成で使った回数が多いタグから並びます。回数はホストPCの生成履歴から数えるので、PCとスマホで同じ並びになります。まだ使っていないタグは、辞書の人気順のままです。
 - **お気に入り**：選んだタグを長押し（PCは右クリック）して「☆ お気に入りに入れる」を押すと、タグ一覧の先頭の「★ お気に入り」にカテゴリごとに並びます。一覧ではお気に入りのタグに ★ が付きます。外すときは同じ画面から、または「★ お気に入り」を開いて「整理」を押し、外したいタグを押します。お気に入りはホストPCに保存され、PCとスマホで共有されます。
 - **外す・強さ・並び**：選んだタグはタップで外れます（直後に出る「元に戻す」で戻せます）。長押し（PCは右クリック）で、強さ（0〜2）・ネガティブへの移動・前後への移動・マイタグ登録ができます。PCではタグの上でホイールを回すと強さが、ドラッグすると並びが変わります（「最適な順序に並べ替え」がオンのときは同じカテゴリの中だけ）。
@@ -90,7 +100,7 @@ set COMMANDLINE_ARGS=--api
 - **タグ辞書の更新**：⚙ の「最新の辞書を取り込む」で、アプリを入れ替えずに新しい辞書を取り込めます（ホストPCが GitHub の最新リリースから取得し、スマホにも配ります。Windows 版は起動時に1日1回、自動で確認します）。
 - **表示の設定（⚙）**：成人向けタグの表示／非表示、ギャラリー画像のぼかし（外出先向け。押すと表示）、英語表記の表示を切り替えられます。
 
-マイタグ・自分のカテゴリ・自作プリセット・ネガティブのセット・モデルごとの設定・モデルと LoRA の一言・お気に入りのタグ・消したタグはホストPCに保存され、PCとスマホで共有されます。
+マイタグ・自分のカテゴリ・自作プリセット・ネガティブのセット・画風セット・作家タグの印・モデルごとの設定・モデルと LoRA の一言・お気に入りのタグ・消したタグはホストPCに保存され、PCとスマホで共有されます。
 
 ## データの保存場所（ホストPC）
 
@@ -102,9 +112,11 @@ set COMMANDLINE_ARGS=--api
 | マイタグ・プリセット | `%APPDATA%\PromptAtelier\library.json` |
 | 縮小版（消しても作り直します） | `%APPDATA%\PromptAtelier\thumbs\` |
 | モデル・LoRA の作例と調べた結果 | `%APPDATA%\PromptAtelier\catalog\`・`catalog.json` |
+| 画風の参照に使った画像 | `ピクチャ\PromptAtelier\refs\` |
+| Danbooru の作例サムネイル | `%APPDATA%\PromptAtelier\danbooru\` |
 | ログ | `%APPDATA%\PromptAtelier\host.log` |
 
-画像の保存先（`output_dir`）、Forge のアドレス、ポート（初期値 7870）は `config.json` で変更できます。Forge のアドレスは画面の ⚙ からも変えられます。保存先を変えたら、アプリを起動し直してください。
+画像の保存先（`output_dir`）、Forge のアドレス、ポート（初期値 7870）は `config.json` で変更できます。Forge の models フォルダが自動で見つからないときは、`forge_models_dir` に指定できます（例：`C:\\forge\\webui\\models`）。Forge のアドレスは画面の ⚙ からも変えられます。保存先を変えたら、アプリを起動し直してください。
 
 ## うまくいかないとき
 

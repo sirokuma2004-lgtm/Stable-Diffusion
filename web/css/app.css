@@ -243,6 +243,11 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .i2i.mini img { width: 30px; height: 30px; border-radius: 4px; }
 .i2i.mini .lab { white-space: nowrap; color: var(--accent); }
 .i2i.mini input[type=range] { width: 90px; height: 24px; }
+.ipa-note:empty { display: none; }
+.ipa-note { margin-top: 6px; }
+.ipa-note .note { margin: 0 0 6px; }
+.note.ng { color: var(--neg); }
+.ipa-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .sub-h { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
 .sub-h .ck { font-weight: 700; color: var(--fg); font-size: 13px; }
 .adm { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; }
@@ -451,6 +456,14 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 34px; marg
 .toast.show { opacity: 1; transform: translateX(-50%); }
 .toast.has-act { pointer-events: auto; display: flex; gap: 14px; align-items: center; }
 .dan { margin: 6px 0 12px; }
+.dan-arts { display: flex; flex-direction: column; gap: 10px; }
+.dan-art { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dan-th { display: flex; gap: 6px; min-height: 24px; align-items: center; }
+.dan-th img { width: 76px; height: 76px; object-fit: cover; border-radius: 6px; background: var(--panel3); }
+.dan-ld { font-size: 12px; color: var(--fg3); }
+.ssets { display: flex; flex-wrap: wrap; gap: 6px; }
+.ssets .pchip.on { border-color: var(--accent); color: var(--accent); }
+.field-l { display: flex; flex-direction: column; gap: 4px; font-size: 14px; margin-top: 8px; }
 .toast-act { border: 0; background: none; color: var(--accent); font-weight: 700; font-size: 13px; padding: 2px 0; }
 
 .bottomnav { display: none; }
