@@ -13,7 +13,7 @@
   --f-mono: "Cascadia Mono", Consolas, "Roboto Mono", ui-monospace, monospace;
   --r: 10px;
   --top-h: 52px;
-  --nav-h: 0px;
+  --nav-h: 0px; --toast-b: 116px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -445,18 +445,19 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 34px; marg
 .v-meta dd { margin: 0; font-family: var(--f-mono); word-break: break-word; user-select: text; }
 
 /* toast */
-.toast { position: fixed; left: 50%; bottom: calc(24px + var(--nav-h) + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(16px);
+.toast { position: fixed; left: 50%; bottom: calc(var(--toast-b) + var(--nav-h) + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(16px);
   opacity: 0; background: var(--fg); color: var(--bg); padding: 9px 16px; border-radius: 8px; font-size: 13px; transition: .2s; pointer-events: none;
   max-width: calc(100vw - 32px); z-index: 50; }
 .toast.show { opacity: 1; transform: translateX(-50%); }
 .toast.has-act { pointer-events: auto; display: flex; gap: 14px; align-items: center; }
+.dan { margin: 6px 0 12px; }
 .toast-act { border: 0; background: none; color: var(--accent); font-weight: 700; font-size: 13px; padding: 2px 0; }
 
 .bottomnav { display: none; }
 
 /* ── Phone / narrow ── */
 @media (max-width: 1000px) {
-  :root { --nav-h: 56px; --top-h: 48px; }
+  :root { --nav-h: 56px; --top-h: 48px; --toast-b: 96px; }
   .top { padding-top: env(safe-area-inset-top); height: calc(var(--top-h) + env(safe-area-inset-top)); }
   .top-nav { display: none; }
   .brand h1 { font-size: 15px; }

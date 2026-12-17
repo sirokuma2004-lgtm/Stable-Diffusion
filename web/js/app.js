@@ -93,7 +93,7 @@
   let toastFn = null;
   function toast(msg, ms = 2000, act) {
     const t = $('#toast'), b = $('#toastAct');
-    $('#toastMsg').textContent = msg;
+    $('#toastMsg').textContent = msg; $('#toastMsg').hidden = !msg;
     toastFn = act ? act.fn : null;
     b.hidden = !act; b.textContent = act ? act.label : '';
     t.classList.toggle('has-act', !!act); t.classList.add('show');
@@ -115,8 +115,7 @@
     if (P.isHidden(en)) return;
     const before = S.lib.hidden.slice();
     setHiddenList(before.concat([en]));
-    const label = P.jaLabel(en) || en;
-    toast(`「${label}」を一覧から消しました`, 5000, { label: '元に戻す', fn: () => setHiddenList(before) });
+    toast('', 5000, { label: '元に戻す', fn: () => setHiddenList(before) });
   }
   function restoreTag(en) { setHiddenList(S.lib.hidden.filter(t => P.norm(t) !== P.norm(en))); }
   function renderHiddenTags() {
@@ -202,7 +201,7 @@
     const label = ja && ja !== en ? ja : en;
     const mono = label === en;
     const sub = !mono && S.prefs.en ? `<span class="en">${esc(en)}</span>` : '';
-    return `<button class="tag ${extra.mine ? 'mine' : ''} ${extra.raw ? 'raw' : ''}" data-en="${esc(en)}"${extra.ja ? ` data-ja="${esc(extra.ja)}"` : ''}${extra.cat ? ` data-cat="${esc(extra.cat)}"` : ''} title="${esc(en)}"><span class="ja ${mono ? 'mono' : ''}">${esc(label)}</span>${sub}${extra.note ? `<span class="cnt">${esc(extra.note)}</span>` : ''}</button>`;
+    return `<button class="tag ${extra.mine ? 'mine' : ''} ${extra.raw ? 'raw' : ''} ${extra.dan ? 'dan' : ''}" data-en="${esc(en)}"${extra.ja ? ` data-ja="${esc(extra.ja)}"` : ''}${extra.cat ? ` data-cat="${esc(extra.cat)}"` : ''} title="${esc(en)}"><span class="ja ${mono ? 'mono' : ''}">${esc(label)}</span>${sub}${extra.note ? `<span class="cnt">${esc(extra.note)}</span>` : ''}</button>`;
   }
   const group = (title, inner, sub) => `<div class="group"><h3>${esc(title)}${sub ? ` <small>${esc(sub)}</small>` : ''}</h3><div class="tags">${inner}</div></div>`;
   const okTag = (en, x) => !P.isHidden(en) && (S.prefs.adult || !(x || (P.lookup(en) || {}).adult));
@@ -328,7 +327,38 @@
     } else if (!exact) {
       html += group('辞書にないタグ', tagBtn(q, '', { raw: true, note: 'このまま使う' }));
     }
-    return html;
+    return html + danHtml(q);
+  }
+  // Danbooru で探す（辞書に無いキャラ・作品・絵師など）。選ぶとマイタグに登録してプロンプトに入れる
+  let DAN = { q: '', items: null, busy: false, error: '' };
+  const DAN_CAT = { character: 'キャラ', series: '作品', style: '絵師', other: '' };
+  function danHtml(q) {
+    if (!S.online) return '';
+    if (DAN.q !== q || (!DAN.items && !DAN.busy && !DAN.error)) return `<div class="dan"><button class="btn sm" data-dan="${esc(q)}">「${esc(q)}」を Danbooru で探す</button></div>`;
+    if (DAN.busy) return '<p class="empty">Danbooru で探しています…</p>';
+    if (DAN.error) return `<p class="empty">${esc(DAN.error)} <button class="link" data-dan="${esc(q)}">もう一度</button></p>`;
+    const items = DAN.items.filter(it => okTag(it.t));
+    if (!items.length) return '<p class="empty">Danbooru にも見つかりませんでした。</p>';
+    return group('Danbooru の検索結果', items.map(it => {
+      const known = !!P.lookup(it.t);
+      const note = [DAN_CAT[it.cat], fmtCount(it.count), known ? '辞書にあり' : ''].filter(Boolean).join('・');
+      return tagBtn(it.t, it.ja || it.t, { note, ja: known ? '' : (it.ja || it.t), cat: known ? '' : it.cat, dan: true });
+    }).join(''), '押すと辞書（マイタグ）に追加して入れます');
+  }
+  async function searchDanbooru(q) {
+    DAN = { q, items: null, busy: true, error: '' }; renderPalette();
+    try { DAN.items = (await Api.danbooru(q)).items || []; } catch (e) { DAN.error = e.message; }
+    DAN.busy = false;
+    if (S.q.trim() === q) renderPalette();
+  }
+  // Danbooru の結果を初めて使うとき、マイタグとして辞書に登録する
+  function adoptDan(b) {
+    const en = b.dataset.en, cat = b.dataset.cat;
+    if (!b.classList.contains('dan') || !cat || P.lookup(en)) return;
+    const ja = b.dataset.ja || en, id = catOf(cat) || cat === 'character' ? cat : 'other';
+    S.lib.mytags[id] = (S.lib.mytags[id] || []).concat([[en, ja]]);
+    indexMyTags(); libChanged();
+    toast(`「${ja}」を辞書（マイタグ）に追加しました`, 3000);
   }
 
   // 選択状態だけを付け直す（並べ直さないので、スクロール位置が保たれる）
@@ -369,8 +399,7 @@
     const it = S[type].find(x => x.t === t); if (!it) return;
     S[type] = S[type].filter(x => x.t !== t);
     renderPrompt(); renderLoraItems();
-    const name = P.isLora(it) ? P.loraName(t) : P.isGroup(it) ? 'ランダム枠' : P.jaLabel(t) || t;
-    toast(`「${name}」を外しました（長押しで強さなど）`, 3500, { label: '元に戻す', fn: undo });
+    toast('', 3500, { label: '元に戻す', fn: undo });
   }
   const groupLabel = t => P.groupOpts(t).map(x => P.jaLabel(x) || x).join(' / ');
   function chipHtml(it, type, drag) {
@@ -1833,6 +1862,8 @@
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => pal.addEventListener(ev, lpCancel));
   pal.addEventListener('scroll', lpCancel, { passive: true });
   pal.addEventListener('click', e => {
+    const dq = e.target.closest('[data-dan]');
+    if (dq) { searchDanbooru(dq.dataset.dan); return; }
     const uq = e.target.closest('[data-unhide-q]');
     if (uq) { restoreTag(uq.dataset.unhideQ); toast('一覧に戻しました'); return; }
     const m = e.target.closest('[data-more]');
@@ -1856,6 +1887,7 @@
   });
   function tagPicked(b, type) {
     const en = b.dataset.en;
+    adoptDan(b);
     if (b.dataset.ja && !P.lookup(en)) P.indexTag(en, b.dataset.ja, null, false);
     if (!type) {
       if (S.pos.some(x => x.t === en)) type = 'pos';

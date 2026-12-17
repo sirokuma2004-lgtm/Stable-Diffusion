@@ -819,6 +819,85 @@ class Civitai:
 
 
 
+# ─────────────────────────── Danbooru ───────────────────────────
+
+# 未成年に関わるタグは見つけても返さない（辞書と同じ基準）
+MINOR_TAG = re.compile(r"(^|[_ -])(loli|lolicon|shota|shotacon|child|children|toddler|infant|baby|kindergarten|kindergartener|"
+                       r"elementary|grade_school|underage|cub|randoseru|aged_down|age_difference|oppai_loli|young)([_ -]|$)")
+JA_CHARS = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+KANA = re.compile(r"[\u3040-\u30ff]")
+DAN_CATS = {0: "other", 1: "style", 3: "series", 4: "character"}
+
+
+class Danbooru:
+    """辞書に無いタグ（キャラ・作品・絵師など）を Danbooru で探す。日本語でも探せる"""
+
+    API = "https://danbooru.donmai.us"
+
+    def __init__(self):
+        self.cache: dict[str, tuple[float, object]] = {}
+
+    def _get(self, path: str, params: dict):
+        url = self.API + path + "?" + urllib.parse.urlencode(params)
+        hit = self.cache.get(url)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}/{VERSION}", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                v = json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"Danbooru に接続できませんでした（{e}）") from e
+        self.cache[url] = (time.time(), v)
+        return v
+
+    @staticmethod
+    def _ja(names: list, proper: bool) -> str:
+        """Wiki の別名から日本語の名前を1つ選ぶ。かなを含むものを優先し、
+        漢字だけの名前（中国語の訳と区別しにくい）はキャラ・作品・絵師のときだけ使う"""
+        names = [str(n) for n in names or []]
+        return next((n for n in names if KANA.search(n)), "") or (next((n for n in names if JA_CHARS.search(n)), "") if proper else "")
+
+    def search(self, q: str) -> dict:
+        q = q.strip()
+        if not q:
+            return {"items": []}
+        tags: dict[str, dict] = {}
+        tier: dict[str, int] = {}   # 0 完全一致、1 前方一致、2 語の頭、3 部分一致
+        if JA_CHARS.search(q):
+            # 日本語：Wiki の別名（other_names）から探す
+            titles: list[str] = []
+            for n, pat in enumerate((q, f"{q}*", f"*{q}*")):
+                for w in self._get("/wiki_pages.json", {"search[other_names_match]": pat, "limit": 60, "only": "title"}) or []:
+                    t = w.get("title")
+                    if t and t not in tier:
+                        tier[t] = (0, 1, 3)[n]
+                        titles.append(t)
+            for i in range(0, len(titles[:120]), 60):
+                for t in self._get("/tags.json", {"search[name_comma]": ",".join(titles[i:i + 60]), "limit": 60}) or []:
+                    tags[t["name"]] = t
+        else:
+            key = re.sub(r"\s+", "_", q.lower())
+            for pat in (f"{key}*", f"*{key}*"):
+                for t in self._get("/tags.json", {"search[name_or_alias_matches]": pat, "search[hide_empty]": "true",
+                                                  "search[order]": "count", "limit": 60}) or []:
+                    tags[t["name"]] = t
+            for name in tags:
+                tier[name] = (0 if name == key or name.startswith(key + "_(") else 1 if name.startswith(key)
+                              else 2 if re.search(r"[_(]" + re.escape(key), name) else 3)
+        found = [t for t in tags.values() if t.get("category") in DAN_CATS and (t.get("post_count") or 0) > 0
+                 and not t.get("is_deprecated") and not MINOR_TAG.search(t["name"])]
+        found.sort(key=lambda t: (tier.get(t["name"], 3), -(t.get("post_count") or 0)))
+        found = found[:40]
+        ja: dict[str, str] = {}
+        if found:
+            proper = {t["name"]: t["category"] != 0 for t in found}
+            for w in self._get("/wiki_pages.json", {"search[title_comma]": ",".join(t["name"] for t in found),
+                                                    "limit": 60, "only": "title,other_names"}) or []:
+                ja[w.get("title")] = self._ja(w.get("other_names"), proper.get(w.get("title"), False))
+        return {"items": [{"t": t["name"].replace("_", " "), "count": t.get("post_count") or 0,
+                           "cat": DAN_CATS[t["category"]], "ja": ja.get(t["name"], "")} for t in found]}
+
 # ─────────────────────────── モデル・LoRA の作例と特徴 ───────────────────────────
 
 def file_sha256(path: Path) -> str:
@@ -1085,6 +1164,7 @@ class App:
         self.dicts = Dicts()
         self.tagger = tagger.Tagger(data_dir())
         self.civitai = Civitai()
+        self.danbooru = Danbooru()
         self.catalog = Catalog(self.forge, self.history, self.civitai)
 
 
@@ -1263,6 +1343,11 @@ class Handler(BaseHTTPRequestHandler):
             limit = max(1, min(200, int((q.get("limit") or ["60"])[0])))
             items, total = app.history.list(offset, limit, bool(q.get("fav")))
             return self.send_json({"items": items, "total": total})
+        if path == "/api/danbooru/search" and method == "GET":
+            try:
+                return self.send_json(app.danbooru.search((q.get("q") or [""])[0][:80]))
+            except RuntimeError as e:
+                return self.error(502, str(e))
         if path == "/api/usage" and method == "GET":
             return self.send_json({"tags": app.history.usage()})
         if path == "/api/history/delete" and method == "POST":

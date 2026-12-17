@@ -81,6 +81,7 @@
     info: () => req('/api/info', { timeout: 20000 }),
     catalog: () => req('/api/catalog', { timeout: 30000 }),
     usage: () => req('/api/usage', { timeout: 20000 }),
+    danbooru: q => req('/api/danbooru/search?q=' + encodeURIComponent(q), { timeout: 60000 }),
     loras: refresh => req('/api/loras' + (refresh ? '?refresh=1' : ''), { timeout: 30000 }),
     generate: params => req('/api/generate', { method: 'POST', body: params }),
     job: id => req('/api/jobs/' + encodeURIComponent(id), { timeout: 10000 }),
