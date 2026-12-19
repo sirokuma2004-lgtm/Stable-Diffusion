@@ -148,6 +148,13 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .gfind .group { margin-bottom: 8px; }
 .empty { color: var(--fg3); font-size: 12.5px; padding: 4px 0; }
 .more { margin-top: 10px; }
+.subnav { position: sticky; top: -6px; z-index: 2; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 4px -14px 10px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.subnav > span { flex: none; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--fg3); margin-right: 4px; }
+.subj { font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel2); color: var(--fg2); cursor: pointer; }
+.subj small { margin-left: 4px; color: var(--fg3); }
+.subj:hover { border-color: var(--accent); color: var(--fg); }
+.subg + .subg { margin-top: 4px; }
+@media (max-width: 1000px) { .subnav { margin: 4px -12px 10px; padding: 6px 12px; top: -4px; flex-wrap: nowrap; overflow-x: auto; } .subj { flex: none; } }
 
 /* buttons */
 .btn { border: 1px solid var(--line); background: var(--panel2); border-radius: 8px; padding: 7px 14px; font-weight: 700; white-space: nowrap; }

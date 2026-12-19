@@ -27,6 +27,7 @@
   const COUNTS = [1, 2, 4, 8];
   const WPRESETS = [0.8, 0.9, 1, 1.2, 1.4];
   const DICT_PAGE = 120;
+  const SUB_PAGE = 40;   // 小分けごとに最初に出す語数
 
   const S = {
     pos: load('pos', null), neg: load('neg', null),
@@ -277,16 +278,34 @@
       if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
       if (P.dictState === 'ready') {
         const all = byUse(P.dictForCat(c.id, S.prefs.adult), e => e.t);
-        const n = S.dictShown[c.id] || DICT_PAGE;
-        if (all.length) {
-          html += group('辞書のタグ', all.slice(0, n).map(e => tagBtn(e.t, e.ja)).join(''), `よく使う順・${all.length} 語`);
-          if (all.length > n) html += `<button class="btn sm more" data-more="${esc(c.id)}">さらに表示（残り ${all.length - n} 語）</button>`;
-        }
+        if (all.length) html += dictGroups(c, all);
       } else if (P.dictState === 'loading') html += '<p class="empty">辞書を読み込んでいます…</p>';
       if (!html) html = '<p class="empty">まだタグがありません。上の検索から探して追加するか、選んだタグを「マイタグ」に登録してください。</p>';
     }
     $('#palette').innerHTML = html;
     markPalette();
+  }
+
+  // 辞書のタグ。小分け（tools/dict_subs.py）があるカテゴリは、小分けごとに見出しを付けて出す
+  function dictGroups(c, all) {
+    const more = (key, rest) => `<button class="btn sm more" data-more="${esc(key)}">さらに表示（残り ${rest} 語）</button>`;
+    const by = new Map();
+    all.forEach(e => { const k = e.sub || ''; if (!by.has(k)) by.set(k, []); by.get(k).push(e); });
+    if (by.size === 1 && by.has('')) {
+      const n = S.dictShown[c.id] || DICT_PAGE;
+      return group('辞書のタグ', all.slice(0, n).map(e => tagBtn(e.t, e.ja)).join(''), `よく使う順・${all.length} 語`)
+        + (all.length > n ? more(c.id, all.length - n) : '');
+    }
+    const subs = c.subs || [];
+    const order = subs.filter(x => by.has(x)).concat([...by.keys()].filter(x => !subs.includes(x)).sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1)));
+    let h = `<div class="subnav"><span>辞書のタグ</span>${order.map((x, i) =>
+      `<button class="subj" data-subjump="${i}">${esc(x || 'その他')}<small>${by.get(x).length}</small></button>`).join('')}</div>`;
+    order.forEach((x, i) => {
+      const list = by.get(x), key = c.id + ':' + x, n = S.dictShown[key] || SUB_PAGE;
+      h += `<div class="subg" data-subg="${i}">${group(x || 'その他', list.slice(0, n).map(e => tagBtn(e.t, e.ja)).join(''), `${list.length} 語`)}`
+        + (list.length > n ? more(key, list.length - n) : '') + '</div>';
+    });
+    return h;
   }
 
   const cntText = g => [g.chars.length ? g.chars.length + ' 人' : '', g.costumes.length ? '衣装 ' + g.costumes.length : ''].filter(Boolean).join('・');
@@ -329,7 +348,7 @@
     const res = P.search(q, S.prefs.adult, 150);
     const name = id => (P.CAT[id] ? P.CAT[id].name : '');
     let html = res.length
-      ? group(`「${q}」の検索結果`, byUse(res, r => r.t).map(r => tagBtn(r.t, r.ja, { mine: r.mine, note: name(r.cat) })).join(''), res.length >= 150 ? '上位 150 件' : `${res.length} 件`)
+      ? group(`「${q}」の検索結果`, byUse(res, r => r.t).map(r => tagBtn(r.t, r.ja, { mine: r.mine, note: name(r.cat) + (r.sub ? '・' + r.sub : '') })).join(''), res.length >= 150 ? '上位 150 件' : `${res.length} 件`)
       : `<p class="empty">「${esc(q)}」に一致するタグは見つかりませんでした。</p>`;
     const exact = res.some(r => P.norm(r.t) === P.norm(q) || (r.ja && r.ja === q));
     if (hasJa(q)) {
@@ -2042,7 +2061,16 @@
     const uq = e.target.closest('[data-unhide-q]');
     if (uq) { restoreTag(uq.dataset.unhideQ); toast('一覧に戻しました'); return; }
     const m = e.target.closest('[data-more]');
-    if (m) { S.dictShown[m.dataset.more] = (S.dictShown[m.dataset.more] || DICT_PAGE) + DICT_PAGE * 2; renderPalette(); return; }
+    if (m) {
+      const k = m.dataset.more, page = k.includes(':') ? SUB_PAGE : DICT_PAGE;
+      S.dictShown[k] = (S.dictShown[k] || page) + page * 2; renderPalette(); return;
+    }
+    const sj = e.target.closest('[data-subjump]');
+    if (sj) {
+      const g = pal.querySelector(`[data-subg="${sj.dataset.subjump}"]`), nav = pal.querySelector('.subnav');
+      if (g) pal.scrollTo({ top: g.offsetTop - pal.offsetTop - (nav ? nav.offsetHeight : 0) - 4, behavior: 'smooth' });
+      return;
+    }
     if (e.target.closest('[data-sback]')) { S.series = null; renderHint(); renderPalette(); pal.scrollTop = 0; return; }
     const si = e.target.closest('.sitem');
     if (si) {

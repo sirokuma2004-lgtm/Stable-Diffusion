@@ -13,7 +13,7 @@ window.TAG_DATA = {
         ['ultra-high resolution','超高解像度'], ['8k','8K'], ['4k uhd','4K UHD'], ['highres','高解像度'], ['absurdres','極高解像度'],
       ]},
     ]},
-    { id: 'style', name: 'スタイル', groups: [
+    { id: 'style', name: 'スタイル', subs: ['画風・画材', '線・塗り・技法', '年代'], groups: [
       { name: '画風', tags: [
         ['anime','アニメ'], ['anime coloring','アニメ塗り'], ['manga','漫画'], ['illustration','イラスト'],
         ['Kanikama Drawing Style','カニカマ画風'], ['cel shading','セルシェーディング'],
@@ -21,10 +21,10 @@ window.TAG_DATA = {
       ]},
       { name: '画材・ジャンル', tags: [
         ['oil painting','油絵'], ['watercolor (medium)','水彩画'], ['sketch','スケッチ'], ['traditional media','アナログ画'],
-        ['ink drawing','墨絵'], ['pixel art','ドット絵'], ['fantasy art','ファンタジーアート'], ['cyberpunk','サイバーパンク'], ['steampunk','スチームパンク'],
+        ['ink drawing','インク画'], ['pixel art','ドット絵'], ['fantasy art','ファンタジーアート'], ['cyberpunk','サイバーパンク'], ['steampunk','スチームパンク'],
       ]},
     ]},
-    { id: 'subject', name: '人物', groups: [
+    { id: 'subject', name: '人物', subs: ['人数', '人物・職業', '人外・種族'], groups: [
       { name: '人数', tags: [
         ['1girl','女の子1人'], ['1boy','男の子1人'], ['solo','ソロ'], ['2girls','女の子2人'], ['1girl, 1boy','男女'], ['multiple girls','女の子複数'],
       ]},
@@ -35,15 +35,15 @@ window.TAG_DATA = {
     ]},
     { id: 'character', name: 'キャラクター', groups: [] },
     { id: 'series', name: '作品', groups: [] },
-    { id: 'body', name: '体', groups: [
+    { id: 'body', name: '体', subs: ['体型・肌', '胸', '体の部位', '足', '人外パーツ', '体毛', '脱衣・はだけ', '性器'], groups: [
       { name: '体型', tags: [
-        ['slim','細身'], ['curvy','グラマー'], ['muscular female','筋肉質'], ['toned','引き締まった体'], ['wide hips','広い腰'], ['thick thighs','太もも'],
+        ['slim','細身'], ['curvy','グラマー'], ['muscular female','筋肉質'], ['toned','引き締まった体'], ['wide hips','広い腰'], ['thick thighs','太い太もも'],
       ]},
       { name: '胸', tags: [
         ['small breasts','小さめの胸'], ['medium breasts','普通の胸'], ['large breasts','大きめの胸'], ['huge breasts','とても大きい胸'], ['cleavage','胸の谷間'],
       ]},
     ]},
-    { id: 'hair', name: '髪', groups: [
+    { id: 'hair', name: '髪', subs: ['長さ', '髪型・結び方', '前髪・横髪・アホ毛', '色・質感', '髪飾り', '髪の仕草', 'ヒゲ'], groups: [
       { name: '長さ・髪型', tags: [
         ['long hair','ロングヘア'], ['medium hair','ミディアムヘア'], ['short hair','ショートヘア'], ['very long hair','超ロング'],
         ['twintails','ツインテール'], ['ponytail','ポニーテール'], ['braid','三つ編み'], ['hair bun','お団子'], ['bob cut','ボブ'],
@@ -54,7 +54,7 @@ window.TAG_DATA = {
         ['pink hair','ピンク髪'], ['blue hair','青髪'], ['red hair','赤髪'], ['purple hair','紫髪'], ['gradient hair','グラデーション'], ['streaked hair','メッシュ'],
       ]},
     ]},
-    { id: 'face', name: '表情・瞳', groups: [
+    { id: 'face', name: '表情・瞳', subs: ['表情', '赤面・涙', '目・瞳・眉', '視線', '口・歯', '顔の仕草', 'メイク・顔の飾り'], groups: [
       { name: '表情', tags: [
         ['smile','笑顔'], ['grin','ニヤリ'], ['open mouth','口を開ける'], ['expressionless','無表情'], ['confused','困り顔'],
         ['sad','悲しい'], ['angry','怒り'], ['surprised','驚き'], ['blush','赤面'], ['shy','恥ずかしがり'], ['smug','ドヤ顔'],
@@ -68,7 +68,7 @@ window.TAG_DATA = {
         ['purple eyes','紫の瞳'], ['heterochromia','オッドアイ'], ['glowing eyes','発光する瞳'], ['detailed eyes','詳細な瞳'], ['beautiful eyes','美しい瞳'],
       ]},
     ]},
-    { id: 'clothing', name: '服装', groups: [
+    { id: 'clothing', name: '服装', subs: ['トップス', 'ボトムス', 'ドレス・全身', '制服・コスチューム', '和装・民族衣装', '水着', '下着', '帽子・頭', '手袋・袖', '脚・靴', 'アクセサリー', '鎧', 'ファッション系統', '柄・形・素材', '着こなし・状態'], groups: [
       { name: '服装', tags: [
         ['school uniform','制服'], ['serafuku','セーラー服'], ['casual','カジュアル'], ['formal','フォーマル'], ['suit','スーツ'],
         ['dress','ドレス'], ['kimono','着物'], ['yukata','浴衣'], ['maid headdress','ホワイトブリム'], ['hoodie','パーカー'],
@@ -76,13 +76,14 @@ window.TAG_DATA = {
       ]},
       { name: '脚・小物', tags: [
         ['thighhighs','ニーソックス'], ['pantyhose','タイツ'], ['skirt','スカート'], ['pleated skirt','プリーツスカート'], ['shorts','ショートパンツ'],
-        ['glasses','眼鏡'], ['hat','帽子'], ['hair ribbon','リボン'], ['choker','チョーカー'],
+        ['glasses','眼鏡'], ['hat','帽子'], ['hair ribbon','髪のリボン'], ['choker','チョーカー'],
       ]},
       { name: '水着・下着・鎧', tags: [
         ['bikini','ビキニ'], ['swimsuit','水着'], ['one-piece swimsuit','ワンピース水着'], ['lingerie','ランジェリー',1], ['underwear only','下着姿',1], ['armor','鎧'],
       ]},
     ]},
-    { id: 'pose', name: 'ポーズ', groups: [
+    { id: 'props', name: '小物', subs: ['持ち物・道具', '身だしなみ・化粧', '食べ物・食器', 'スポーツ・遊び', '家具・家電'], groups: [] },
+    { id: 'pose', name: 'ポーズ', subs: ['姿勢', '腕・手', '脚', 'ジェスチャー・決めポーズ', 'ふたりのポーズ'], groups: [
       { name: '姿勢', tags: [
         ['standing','立ち'], ['sitting','座り'], ['lying','寝転び'], ['on back','仰向け'], ['on stomach','うつ伏せ'], ['kneeling','膝立ち'],
         ['squatting','しゃがみ'], ['seiza','正座'], ['against wall','壁もたれ'], ['contrapposto','コントラポスト'], ['crossed legs','足を組む'],
@@ -97,7 +98,7 @@ window.TAG_DATA = {
         ['from behind','後ろ姿'], ['profile','横顔'], ['looking back','振り返り'],
       ]},
     ]},
-    { id: 'action', name: 'アクション', groups: [
+    { id: 'action', name: 'アクション', subs: ['日常', '向き・座る・もたれる', '持つ', '食べる・飲む', '水・お風呂', 'ふれあい', '戦い・スポーツ', '感情・反応'], groups: [
       { name: '動き', tags: [
         ['walking','歩く'], ['running','走る'], ['jumping','ジャンプ'], ['dancing','ダンス'], ['flying','飛ぶ'],
         ['fighting stance','戦闘態勢'], ['casting spell','魔法を唱える'], ['stretching','伸び'],
@@ -107,7 +108,7 @@ window.TAG_DATA = {
         ['laughing','笑う'], ['singing','歌う'], ['waving','手を振る'], ['pointing','指差し'], ['reaching','手を伸ばす'], ['hug','抱きしめる'],
       ]},
     ]},
-    { id: 'play', name: 'プレイ', adult: true, groups: [
+    { id: 'play', name: 'プレイ', adult: true, subs: ['行為', '体位', '口・手・胸での行為', '自慰・道具', '体液・事後', 'シチュエーション'], groups: [
       { name: '体位', tags: [
         ['missionary','正常位',1], ['cowgirl position','騎乗位',1], ['reverse cowgirl position','背面騎乗位',1], ['doggystyle','後背位',1],
         ['standing sex','立ちバック',1], ['spooning','側位',1],
@@ -119,7 +120,7 @@ window.TAG_DATA = {
         ['pov','主観視点'], ['pov hands','主観の手'], ['sex from behind','後ろから',1],
       ]},
     ]},
-    { id: 'composition', name: '構図', groups: [
+    { id: 'composition', name: '構図', subs: ['画角・範囲', 'アングル・視点', '注目', '人数・並び', '形式・枠', '効果', '修正・作画の崩れ'], groups: [
       { name: '画角', tags: [
         ['portrait','ポートレート'], ['close-up','クローズアップ'], ['face focus','顔フォーカス'], ['upper body','上半身'],
         ['cowboy shot','太ももから上'], ['full body','全身'], ['wide shot','引き'], ['feet out of frame','足先が切れる'],
@@ -163,7 +164,7 @@ window.TAG_DATA = {
         ['dreamlike','夢のような'], ['magical','魔法的'], ['serene','静寂'],
       ]},
     ]},
-    { id: 'other', name: 'その他', groups: [] },
+    { id: 'other', name: 'その他', subs: ['設定・パロディ', '記号・その他'], groups: [] },
     { id: 'negative', name: 'ネガティブ', negative: true, groups: [
       { name: '画質', tags: [
         ['worst quality','最低品質'], ['low quality','品質低下'], ['bad quality','低品質'], ['normal quality','普通の品質'], ['lowres','低解像度'],

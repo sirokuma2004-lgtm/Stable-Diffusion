@@ -364,3 +364,145 @@ arm on another's shoulder	pose
 hand on own shoulder	pose
 hand on own ass	pose
 hand on own ear	pose
+
+# カテゴリの見直し：構図に入っていた画風・技法 → スタイル
+sketch	style
+realistic	style
+pixel art	style
+3d	style
+lineart	style
+halftone	style
+hatching (texture)	style
+linear hatching	style
+faux traditional media	style
+no lineart	style
+painterly	style
+screentones	style
+blending	style
+faux figurine	style
+art nouveau	style
+dithering	style
+nihonga	style
+ukiyo-e	style
+ben-day dots	style
+minimalism	style
+impressionism	style
+ink wash painting	style
+paper cutout	style
+kirigami	style
+abstract	style
+surreal	style
+fine art parody	style
+diorama	style
+outline	style
+film grain	style
+# スタイルに入っていた設定・パロディ → その他
+adapted costume	other/設定・パロディ
+genderswap	other/設定・パロディ
+personification	other/設定・パロディ
+enmaided	other/設定・パロディ
+humanization	other/設定・パロディ
+costume switch	other/設定・パロディ
+alternate universe	other/設定・パロディ
+fusion	other/設定・パロディ
+redesign	other/設定・パロディ
+out of character	other/設定・パロディ
+# その他に入っていた物 → 小物
+umbrella	props
+table	props
+hand fan	props
+drinking glass	props
+ball	props
+shoulder bag	props
+drinking straw	props
+mirror	props
+railing	props
+folding fan	props
+lamp	props
+beachball	props
+rigging	props
+string	props
+photo (object)	props
+charm (object)	props
+picture frame	props
+smoking pipe	props
+scissors	props
+baseball bat	props
+shopping bag	props
+cane	props
+spring onion	props
+trading card	props
+painting (object)	props
+fishing rod	props
+frying pan	props
+cosmetics	props
+pudding	props
+sticker	props
+shell casing	props
+string of flags	props
+drawing (object)	props
+soccer ball	props
+steering wheel	props
+vending machine	props
+cooking pot	props
+drawing tablet	props
+comb	props
+ace (playing card)	props
+racket	props
+watering can	props
+lipstick tube	props
+hair brush	props
+magnifying glass	props
+gatling gun	props
+tennis racket	props
+handkerchief	props
+weighing scale	props
+dowsing rod	props
+mixing bowl	props
+cutting board	props
+rolling suitcase	props
+winding key	props
+folding chair	props
+washing machine	props
+coin on string	props
+dumpling	props
+tennis ball	props
+child's drawing	props
+pencil case	props
+hanging plant	props
+wading pool	props
+warning sign	props
+gaming chair	props
+vaulting horse	props
+hair dryer	props
+hand mirror	props
+king (chess)	props
+hoop	props
+rising sun flag	props
+golf club	props
+hanging light	props
+japari bun	props
+fishing line	props
+makeup brush	props
+christmas stocking	props
+shopping cart	props
+booth seating	props
+food packaging	props
+sewing needle	props
+cleaning rag	props
+hanging scroll	props
+nail polish bottle	props
+joker (playing card)	props
+table tennis paddle	props
+mailbox (incoming mail)	props
+keyring	props
+cue stick	props
+shopping basket	props
+shampoo	props
+compact (cosmetics)	props
+vanity table	props
+bread bun	props
+hair rollers	props
+hair straightener	props
+curling iron	props
+hot dog bun	props

@@ -3,7 +3,7 @@
   const DATA = window.TAG_DATA;
   const ORDER = {};      // カテゴリID → 出力順
   const BLOCK = {};      // カテゴリID → BREAK で区切るブロック番号
-  const BLOCKS = [['quality', 'style'], ['subject', 'character', 'series', 'body', 'hair', 'face', 'clothing'], ['pose', 'action', 'play'],
+  const BLOCKS = [['quality', 'style'], ['subject', 'character', 'series', 'body', 'hair', 'face', 'clothing', 'props'], ['pose', 'action', 'play'],
     ['composition', 'background', 'lighting', 'colors', 'atmosphere', 'other']];
   function setOrder(cats) {
     Object.keys(ORDER).forEach(k => delete ORDER[k]);
@@ -42,8 +42,8 @@
     dictPromise = (Array.isArray(src) ? Promise.resolve(src) : fetch(src || 'data/dict.json')
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }))
       .then(rows => {
-        rows.forEach(([t, count, cat, ja, alias, adult, series]) => {
-          const e = { t, count, cat, ja: ja || '', alias: alias || [], adult: !!adult, key: norm(t), series: series ? norm(series) : '' };
+        rows.forEach(([t, count, cat, ja, alias, adult, series, sub]) => {
+          const e = { t, count, cat, ja: ja || '', alias: alias || [], adult: !!adult, key: norm(t), series: series ? norm(series) : '', sub: sub || '' };
           e.hay = [e.key].concat(e.ja ? [e.ja] : [], e.alias).join('\u0001').toLowerCase();
           DICT.set(e.key, e);
           (BYCAT[cat] = BYCAT[cat] || []).push(e);
@@ -137,7 +137,7 @@
       if (res.has(e.key) || HIDDEN.has(e.key) || (!adultOk && e.adult)) return;
       const s = score(e.key, e.ja.toLowerCase(), e.hay);
       if (s < 0) return;
-      res.set(e.key, { t: e.t, ja: e.ja, cat: e.cat, count: e.count, adult: e.adult, s });
+      res.set(e.key, { t: e.t, ja: e.ja, cat: e.cat, sub: e.sub, count: e.count, adult: e.adult, s });
     });
     return Array.from(res.values()).sort((a, b) => (a.s - b.s) || (b.count - a.count)).slice(0, limit || 150);
   }

@@ -6,7 +6,8 @@
 
 使い方:  python tools/build_dict.py   （取得したデータは tools/.cache に保存し、2回目からは再利用する）
 
-出力の各行: [タグ, 件数, カテゴリID, 日本語名, [日本語の別名...], 成人向けなら1]
+出力の各行: [タグ, 件数, カテゴリID, 日本語名, [日本語の別名...], 成人向けなら1, 作品, 小分け]
+（作品と小分けは無ければ省く。小分けがあって作品が無い行は作品を "" にする）
 未成年を性的に扱う用途につながるタグは辞書に入れない（EXCLUDE）。
 """
 from __future__ import annotations
@@ -19,6 +20,9 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dict_subs import sub_of  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(__file__).resolve().parent / ".cache"
@@ -343,7 +347,10 @@ USER_EXCLUDE = {
 USER_EXCLUDE_FILE = Path(__file__).with_name("user_exclude.txt")
 if USER_EXCLUDE_FILE.exists():
     for _ln in USER_EXCLUDE_FILE.read_text("utf-8").splitlines():
-        _ln = _ln.split("#", 1)[0].strip()
+        # 行頭の「# 」は見出し、「 #」以降は注釈。「#unicus (idolmaster)」のような # で始まるタグは語として読む
+        _ln = re.split(r"\s#", _ln, maxsplit=1)[0].strip()
+        if _ln == "#" or _ln.startswith("# "):
+            continue
         if _ln:
             USER_EXCLUDE.add(_ln.replace(" ", "_"))
 
@@ -374,7 +381,7 @@ OVERRIDE = {
     "open clothes": "はだけた服", "parted lips": "少し開いた唇", "censored": "修正あり", "collared shirt": "襟付きシャツ",
     "sky": "空", "alternate costume": "別衣装", "tongue": "舌", "pussy": "女性器", "solo focus": "1人に注目", "hand up": "片手を上げる",
     "puffy sleeves": "パフスリーブ", "elbow gloves": "長手袋", "2boys": "男の子2人", "3girls": "女の子3人", "white gloves": "白手袋",
-    "hair flower": "髪に花", "sex": "セックス", "twitter username": "ツイッターのユーザー名", "looking at another": "見つめ合う",
+    "hair flower": "髪に花", "sex": "セックス", "twitter username": "ツイッターのユーザー名", "looking at another": "相手を見る",
     "grey background": "灰色背景", "fingerless gloves": "指ぬき手袋", "wide sleeves": "広い袖", "off shoulder": "オフショルダー",
     "open jacket": "前開きジャケット", "tears": "涙", "scarf": "マフラー・スカーフ", "arm up": "片腕を上げる", "character name": "キャラ名",
     "high heels": "ハイヒール", "grey eyes": "灰色の瞳", "hands up": "両手を上げる", "twin braids": "二本の三つ編み",
@@ -387,7 +394,7 @@ OVERRIDE = {
     "flat chest": "平らな胸", "large breasts": "大きい胸", "medium breasts": "普通の胸", "small breasts": "小さい胸",
     "spread legs": "脚を開く", "1other": "人物1人", "hetero": "男女", "multiple girls": "女の子複数", "multiple boys": "男の子複数",
     "artist name": "作者名", "signature": "署名", "white background": "白背景", "simple background": "シンプル背景",
-    "cowboy shot": "太ももから上", "hat": "帽子", "hair bow": "髪のリボン", "hair ribbon": "髪のリボン", "ahoge": "アホ毛",
+    "cowboy shot": "太ももから上", "hat": "帽子", "hair bow": "髪の蝶結びリボン", "hair ribbon": "髪のリボン", "ahoge": "アホ毛",
     "purple eyes": "紫の瞳", "purple hair": "紫髪", "2girls": "女の子2人", "sleeves past wrists": "萌え袖", "arms up": "両手を上げる",
     "looking to the side": "よそ見", "feet out of frame": "足先が切れる", "gradient background": "グラデーション背景",
     "nude": "裸", "completely nude": "全裸", "vaginal": "膣内", "penis": "ペニス", "grey eyes": "灰色の瞳", "wings": "翼",
@@ -539,6 +546,7 @@ def main():
                 gadult.add(t)
 
     names = other_names([p[0] for p in pick])
+    sub_fix: dict[str, str] = {}  # cat_fix.tsv で「カテゴリ/小分け」と指定した語
 
     out = []
     for name, cat, count in pick:
@@ -558,7 +566,10 @@ def main():
             cid = "play" if cid in ("", "action") else cid
         label, alias = japanese(names.get(name, []), first=cat in (3, 4))
         en = name.replace("_", " ") if len(name) > 3 else name
-        cid = CAT_FIX.get(en, cid)
+        fix = CAT_FIX.get(en, "")
+        cid, _, sub = (fix or cid or "other").partition("/")
+        if sub:
+            sub_fix[en] = sub
         out.append([en, count, cid or "other", label, alias, adult])
 
     # 手で付けた日本語名（OVERRIDE と tools/ja_labels.tsv）を優先する
@@ -656,9 +667,13 @@ def main():
                     al.append(x)
     out = [r for r in out if not (r[0] in TAG_MERGE and TAG_MERGE[r[0]] in byname)]
     out = [r for r in out if r[6] is not None and r[0].replace(" ", "_") not in USER_EXCLUDE and r[0] not in USER_EXCLUDE]
+    # カテゴリの中の小分け（tools/dict_subs.py）。作品の衣装は作品の中に出すので付けない
     for r in out:
-        if not r[6]:
-            r.pop()  # 作品の無い行は6要素のまま
+        sub = "" if r[6] else (sub_fix.get(r[0]) or sub_of(r[0], r[2]))
+        if sub:
+            r.append(sub)
+        elif not r[6]:
+            r.pop()  # 作品も小分けも無い行は6要素のまま
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in out) + "\n]\n", "utf-8")
