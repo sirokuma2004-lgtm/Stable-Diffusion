@@ -200,8 +200,19 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .chip.dragging { opacity: .4; }
 .chip.drop-l { box-shadow: -3px 0 0 var(--accent); }
 .chip.drop-r { box-shadow: 3px 0 0 var(--accent); }
+.chip.wm { align-items: center; padding: 0; gap: 4px; overflow: hidden; }
+.chip.wm .t { padding: 4px 0; }
+.chip.wm .w { min-width: 2.6em; text-align: center; }
+.chip .wd { border: 0; background: var(--panel3); color: var(--fg); font: 700 15px/1 var(--f-ui); width: 30px; align-self: stretch; cursor: pointer; }
+.chip .wd:hover { background: var(--line); }
+.wtog { border: 1px solid var(--line); background: var(--panel2); border-radius: 999px; padding: 1px 9px; font: 600 11.5px var(--f-ui); color: var(--fg3); cursor: pointer; flex-shrink: 0; }
+.wtog[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.sec-h .wtog { margin-left: 10px; }
+.sec-h > * { white-space: nowrap; }
+.sec-h .tok { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sec-h .wtog + .link { margin-left: 8px; }
 .undo { display: inline-flex; gap: 10px; margin-left: auto; }
-.undo .link { margin-left: 0; }
+.undo .link { margin-left: 0; font-size: 16px; line-height: 1; text-decoration: none; padding: 0 2px; }
 .undo + .link { margin-left: 10px; }
 .link:disabled { opacity: .4; cursor: default; text-decoration: none; }
 .warn { margin-top: 8px; font-size: 12px; color: var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; }

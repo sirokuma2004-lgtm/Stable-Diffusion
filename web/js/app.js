@@ -232,8 +232,8 @@
     }
     $('#hint').innerHTML = neg
       ? `<span>このカテゴリのタグは <b class="ng">ネガティブ</b> に入ります</span>`
-      : touch ? `<span>タップ：<b class="ps">ポジティブ</b></span><span>長押し：<b class="ng">ネガティブ</b></span><span>もう一度押すと外れます</span>`
-        : `<span>クリック：<b class="ps">ポジティブ</b></span><span>右クリック：<b class="ng">ネガティブ</b></span><span>もう一度押すと外れます</span>`;
+      : touch ? `<span>タップ：<b class="ps">ポジティブ</b>（もう一度で外す）</span><span>長押し：詳しく（<b class="ng">ネガティブ</b>・お気に入りなど）</span>`
+        : `<span>クリック：<b class="ps">ポジティブ</b>（もう一度で外す）</span><span>右クリック：詳しく（<b class="ng">ネガティブ</b>・お気に入りなど）</span>`;
   }
 
   // お気に入りのタグ。カテゴリの並び順でまとめる
@@ -467,7 +467,7 @@
   let chipLp = null, chipLpAt = 0, chipSkip = false;
   document.addEventListener('pointerdown', e => {
     chipSkip = false;
-    const c = e.target.closest('.chip[data-t]'); if (!c || e.button > 0) return;
+    const c = e.target.closest('.chip[data-t]'); if (!c || e.button > 0 || e.target.closest('[data-wd]')) return;
     clearTimeout(chipLp && chipLp.timer);
     chipLp = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
       chipLp = null; chipLpAt = Date.now(); chipSkip = true;
@@ -483,6 +483,13 @@
     e.preventDefault(); chipLpCancel();
     if (Date.now() - chipLpAt > 1000) openTag(c.dataset.type, c.dataset.t);
   });
+  // − ＋ で強さを 0.1 ずつ（0〜2）
+  function stepW(type, t, dir) {
+    const it = S[type].find(x => x.t === t); if (!it) return;
+    const w = Math.min(2, Math.max(0, P.round(Math.round((it.w + dir * 0.1) * 10) / 10)));
+    if (w === it.w) return;
+    it.w = w; coalesce = true; renderPrompt();
+  }
   function removeChip(type, t) {
     const it = S[type].find(x => x.t === t); if (!it) return;
     S[type] = S[type].filter(x => x.t !== t);
@@ -496,6 +503,12 @@
     const label = lora ? P.loraName(it.t) : grp ? groupLabel(it.t) : ja || it.t;
     const w = P.round(it.w) === 1 ? '' : P.fmtW(it.w);
     const sub = ja && S.prefs.en ? `<span class="e">${esc(it.t)}</span>` : '';
+    if (drag && S.wmode && !grp) {
+      // 強さを変えるモード：ボタンの入れ子を避けて span にし、− ＋ を両端に付ける
+      return `<span class="chip wm ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''}" data-t="${esc(it.t)}" data-type="${type}" title="${esc(it.t)}">`
+        + `<button class="wd" data-wd="-1" aria-label="弱く">−</button><span class="t">${esc(label)}</span>${sub}`
+        + `<span class="w">${P.fmtW(it.w)}</span><button class="wd" data-wd="1" aria-label="強く">＋</button></span>`;
+    }
     return `<button class="chip ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''} ${grp ? 'grp' : ''}" data-t="${esc(it.t)}" data-type="${type}"${drag && FINE ? ' draggable="true"' : ''} title="${esc(lora ? 'LoRA ' + label : grp ? 'ランダム枠：' + it.t : it.t)}">${grp ? '<span class="dice" aria-label="ランダム枠">🎲</span>' : ''}<span class="t">${esc(label)}</span>${sub}${w ? `<span class="w">${w}</span>` : ''}</button>`;
   }
   const buildPos = () => P.build(S.pos, S.opt);
@@ -709,20 +722,21 @@
 
   // ── タグの操作ダイアログ ──
   let tagCtx = null;
-  function openTag(type, t) {
-    const it = S[type].find(x => x.t === t); if (!it) return;
-    tagCtx = { type, t };
-    const lora = P.isLora(it), grp = P.isGroup(it);
+  function openTag(type, t, b) {
+    const it = type ? S[type].find(x => x.t === t) : { t, w: 1 }; if (!it) return;
+    tagCtx = { type, t, b };
+    const lora = P.isLora(it), grp = P.isGroup(it), fresh = !type;
+    $('#tagWBox').hidden = fresh; $('#tagOps').hidden = fresh; $('#tagAdd').hidden = !fresh;
     $('#tagJa').textContent = lora ? P.loraName(t) : grp ? '🎲 ' + groupLabel(t) : P.jaLabel(t) || t;
     $('#tagEn').textContent = lora ? 'LoRA' : grp ? 'ランダム枠（生成ごとに1つを選ぶ）' : t;
     $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora || grp; $('#tagHide').hidden = lora || grp;
-    $('#tagGroup').hidden = lora;
+    $('#tagGroup').hidden = lora || fresh;
     $('#tagFav').hidden = lora || grp;
     $('#tagArtist').hidden = lora || grp;
     $('#tagArtist').textContent = P.isArtist(t) ? '作家タグとして扱うのをやめる' : '作家（絵師）タグとして扱う';
     $('#tagFav').textContent = S.lib.favs.includes(t) ? '★ お気に入りから外す' : '☆ お気に入りに入れる';
     $('#tagGroup').textContent = grp ? 'ランダム枠の候補を編集' : 'ランダム枠にする（生成ごとに候補から1つを選ぶ）';
-    const disp = P.ordered(S[type], S.opt.sort), di = disp.findIndex(x => x.t === t);
+    const disp = fresh ? [] : P.ordered(S[type], S.opt.sort), di = disp.findIndex(x => x.t === t);
     $('#tagMove').hidden = disp.length < 2;
     $('#tagMove [data-mv="-1"]').disabled = di <= 0; $('#tagMove [data-mv="1"]').disabled = di >= disp.length - 1;
     $('#tagHide').textContent = P.isHidden(t) ? '一覧に戻す（消したタグ）' : 'このタグを一覧から消す';
@@ -753,6 +767,10 @@
     S[type] = S[type].filter(x => x.t !== t); S[other] = S[other].filter(x => x.t !== t).concat(it ? [it] : []);
     renderPrompt(); $('#dlgTag').close();
   });
+  ['pos', 'neg'].forEach(type => $(type === 'pos' ? '#tagAddP' : '#tagAddN').addEventListener('click', () => {
+    const { t, b } = tagCtx; $('#dlgTag').close();
+    if (b) tagPicked(b, type); else pressTag(t, type);
+  }));
   $('#tagRemove').addEventListener('click', () => {
     S[tagCtx.type] = S[tagCtx.type].filter(x => x.t !== tagCtx.t);
     renderPrompt(); renderLoraItems(); $('#dlgTag').close();
@@ -1231,7 +1249,11 @@
     if (gen) { generate(); return; }
     const stop = e.target.closest('[data-stop]');
     if (stop) { Api.interrupt(false).then(() => setProg(null, '中断しています…')).catch(err => toast(err.message)); return; }
+    const wd = e.target.closest('[data-wd]');
+    if (wd) { const c = wd.closest('.chip[data-t]'); stepW(c.dataset.type, c.dataset.t, +wd.dataset.wd); return; }
+    if (e.target.closest('[data-wmode]')) { S.wmode = !S.wmode; $$('[data-wmode]').forEach(x => x.setAttribute('aria-pressed', String(S.wmode))); renderChips(); return; }
     const chip = e.target.closest('.chip[data-t]');
+    if (chip && chip.classList.contains('wm')) { chipSkip = false; return; }  // 強さのモード中は押しても外さない
     if (chip) { if (chipSkip) chipSkip = false; else removeChip(chip.dataset.type, chip.dataset.t); return; }
   });
 
@@ -2030,7 +2052,7 @@
     if (e.target.closest('[data-unhide-all]')) { setHiddenList([]); toast('すべて一覧に戻しました'); }
   });
 
-  // タップ＝ポジティブ、長押し・右クリック＝ネガティブ
+  // タップ＝ポジティブ（ネガティブのカテゴリはネガティブ）、長押し・右クリック＝タグの詳しい画面
   let lp = null, lpFired = 0;
   const pal = $('#palette');
   pal.addEventListener('pointerdown', e => {
@@ -2038,7 +2060,7 @@
     lp = { b, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
       lpFired = Date.now(); b.classList.remove('press');
       if (navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* 無視 */ }
-      tagPicked(b, 'neg');
+      openPalTag(b);
     }, 450) };
     b.classList.add('press');
   });
@@ -2086,8 +2108,15 @@
     const b = e.target.closest('.tag'); if (!b) return;
     e.preventDefault();
     if (S.edit || b.classList.contains('sitem') || Date.now() - lpFired < 800) return;
-    lpCancel(); tagPicked(b, 'neg');
+    lpCancel(); openPalTag(b);
   });
+  // 一覧のタグの詳しい画面。選んでいるタグなら選んだタグと同じ画面、まだなら「入れる」ボタン付き
+  function openPalTag(b) {
+    const en = b.dataset.en;
+    if (b.dataset.ja && !P.lookup(en)) P.indexTag(en, b.dataset.ja, null, false);
+    const type = S.pos.some(x => x.t === en) ? 'pos' : S.neg.some(x => x.t === en) ? 'neg' : null;
+    openTag(type, en, b);
+  }
   function tagPicked(b, type) {
     const en = b.dataset.en;
     adoptDan(b);

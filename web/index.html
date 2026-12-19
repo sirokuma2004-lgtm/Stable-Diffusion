@@ -45,7 +45,7 @@
       <div class="sheet-h"><b>プロンプト</b><button class="icon-btn" id="closeSheet" aria-label="閉じる">✕</button></div>
       <div class="presets" id="presets"></div>
       <div class="sec">
-        <div class="sec-h"><b class="p">ポジティブ</b><span class="tok" id="tokP"></span><span class="undo"><button class="link" data-undo title="元に戻す（Ctrl+Z）">↶ 戻す</button><button class="link" data-redo title="やり直す（Ctrl+Shift+Z）">↷ やり直す</button></span><button class="link" data-clear="pos">クリア</button></div>
+        <div class="sec-h"><b class="p">ポジティブ</b><span class="tok" id="tokP"></span><span class="undo"><button class="link" data-undo title="元に戻す（Ctrl+Z）" aria-label="元に戻す">↶</button><button class="link" data-redo title="やり直す（Ctrl+Shift+Z）" aria-label="やり直す">↷</button></span><button class="wtog" data-wmode aria-pressed="false" title="選んだタグに − ＋ を出して、その場で強さを変える">± 強さ</button><button class="link" data-clear="pos">クリア</button></div>
         <div class="chips" id="chipsP"></div>
         <div class="warn" data-warn hidden></div>
       </div>
@@ -137,11 +137,14 @@
   <form method="dialog" class="dlg-h"><h2>タグ</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
   <div class="dlg-b">
     <div class="wt-name"><span id="tagJa"></span><small id="tagEn"></small></div>
-    <div class="wt-big" id="tagW"></div>
-    <input type="range" id="tagRange" min="0" max="2" step="0.05" aria-label="強さ">
-    <div class="scale"><span>0 弱い</span><span>1.0</span><span>2.0 強い</span></div>
-    <div class="wpre" id="tagPre"></div>
-    <div class="row2"><button class="btn" id="tagFlip"></button><button class="btn danger" id="tagRemove">外す</button></div>
+    <div id="tagWBox">
+      <div class="wt-big" id="tagW"></div>
+      <input type="range" id="tagRange" min="0" max="2" step="0.05" aria-label="強さ">
+      <div class="scale"><span>0 弱い</span><span>1.0</span><span>2.0 強い</span></div>
+      <div class="wpre" id="tagPre"></div>
+    </div>
+    <div class="row2" id="tagAdd" hidden><button class="btn pos" id="tagAddP">ポジティブに入れる</button><button class="btn neg" id="tagAddN">ネガティブに入れる</button></div>
+    <div class="row2" id="tagOps"><button class="btn" id="tagFlip"></button><button class="btn danger" id="tagRemove">外す</button></div>
     <div class="row2" id="tagMove"><button class="btn sm" data-mv="-1">← 前へ</button><button class="btn sm" data-mv="1">後ろへ →</button></div>
     <button class="btn" id="tagFav">☆ お気に入りに入れる</button>
     <button class="btn" id="tagArtist">作家（絵師）タグとして扱う</button>
