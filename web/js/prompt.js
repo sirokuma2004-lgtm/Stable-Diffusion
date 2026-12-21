@@ -35,13 +35,14 @@
   let dictState = 'none';          // none | loading | ready | error
   let dictPromise = null;
 
-  // src は URL か、読み込み済みの行の配列（ホストから取り込んだ辞書）
-  function loadDict(src) {
-    if (dictPromise) return dictPromise;
+  // src は URL か、読み込み済みの行の配列（ホストから取り込んだ辞書）。fresh なら読み込み済みの辞書を入れ替える
+  function loadDict(src, fresh) {
+    if (dictPromise && !fresh) return dictPromise;
     dictState = 'loading';
     dictPromise = (Array.isArray(src) ? Promise.resolve(src) : fetch(src || 'data/dict.json')
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }))
       .then(rows => {
+        DICT.clear(); Object.keys(BYCAT).forEach(k => delete BYCAT[k]);
         rows.forEach(([t, count, cat, ja, alias, adult, series, sub]) => {
           const e = { t, count, cat, ja: ja || '', alias: alias || [], adult: !!adult, key: norm(t), series: series ? norm(series) : '', sub: sub || '' };
           e.hay = [e.key].concat(e.ja ? [e.ja] : [], e.alias).join('\u0001').toLowerCase();

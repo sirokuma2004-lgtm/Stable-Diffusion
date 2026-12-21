@@ -1865,7 +1865,7 @@
 ["horned helmet",4401,"clothing","角付きの兜",[],0,"","帽子・頭"],
 ["hand on another's hip",4401,"pose","相手の腰に手を置く",[],0,"","ふたりのポーズ"],
 ["takagaki kaede",4397,"character","高垣楓",["高垣楓生誕祭"],0,"idolmaster"],
-["glitch",4389,"composition","ノイズ",["グリッチ"],0,"","効果"],
+["glitch",4389,"composition","グリッチ",["ノイズ","グリッチ"],0,"","効果"],
 ["saber alter",4387,"character","セイバーオルタ",["アルトリア・オルタ"],0,"fate (series)"],
 ["little witch academia",4383,"series","リトルウィッチアカデミア",["小魔女学院"],0],
 ["o-ring bottom",4374,"clothing","Oリングのボトムス",[],0,"","アクセサリー"],

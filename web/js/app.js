@@ -1363,7 +1363,10 @@
       S.galLoaded = false; loadUsage();
       if (S.view === 'gallery') loadGallery(true);
       const more = activeJobs().filter(x => S.jobs.includes(x.id)).length;
-      toast((j.state === 'interrupted' ? `中断しました（${j.results.length} 枚を保存）` : `${j.results.length} 枚生成しました`) + (more ? `　残りの予約 ${more} 件` : ''));
+      const msg = (j.state === 'interrupted' ? `中断しました（${j.results.length} 枚を保存）` : `${j.results.length} 枚生成しました`) + (more ? `　残りの予約 ${more} 件` : '');
+      // タグの画面から生成したときは、生成の画面へ移らずに結果を見られるようにする
+      if (mobile() && S.view !== 'gen') toast(msg, 5000, { label: '見る', fn: () => setView('gen') });
+      else toast(msg);
     } else if (j.state === 'error') toast('生成に失敗しました：' + (j.error || ''), 5000);
     else if (j.state === 'interrupted') toast('中断しました');
   }
@@ -1973,11 +1976,15 @@
         const first = !S.dictV;
         await idb.set('dict', { v: r.v, data: r.data });
         S.dictV = r.v;
-        if (!first || r.data.length !== P.dictSize) changed = true;
+        // 保存していた古い辞書のまま使い続けないよう、その場で入れ替える
+        await P.loadDict(r.data, true);
+        ['pos', 'neg'].forEach(fixTags);
+        renderPalette(); renderPrompt(); renderDictInfo();
+        changed = !first;
       }
     } catch (e) { /* 取得できなければ同梱の辞書のまま */ }
     try { await idb.set('related', null); } catch (e) { /* 以前の版の関連タグを消す */ }
-    if (changed) toast('タグ辞書が新しくなりました', 8000, { label: '今すぐ反映', fn: () => location.reload() });
+    if (changed) toast('タグ辞書を新しくしました', 3000);
     return changed;
   }
   $('#dictUpdate').addEventListener('click', async () => {
@@ -2191,7 +2198,33 @@
   $('#negsets').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-negset]')) e.target.click(); });
 
   // 読み込み
-  function openImport() { $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg(); $('#impNew').innerHTML = ''; $('#dlgImport').showModal(); }
+  const unknownTags = () => S.pos.concat(S.neg).filter(i => !P.isLora(i) && !P.isGroup(i) && !P.lookup(i.t)).map(i => i.t);
+  function openImport() {
+    $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg();
+    renderImportNew(unknownTags());  // 今のプロンプトの辞書にないタグは、開いた時点で登録できるようにする
+    $('#dlgImport').showModal();
+  }
+  // 貼り付け1回で反映：クリップボードのプロンプトで置き換え、「元に戻す」を出す
+  function applyPasted(txt) {
+    const r = splitParams(txt);
+    if (!r.pos && !r.neg) return false;
+    S.pos = P.parse(r.pos);
+    if (r.neg !== null) S.neg = P.parse(r.neg);
+    renderPrompt(); renderLoraItems();
+    const n = unknownTags().length;
+    const msg = `${S.pos.length} 個のタグを読み込みました` + (r.neg !== null ? '（ネガティブも）' : '')
+      + (n ? `。辞書にないタグ ${n} 個はそのまま使います` : '');
+    toast(msg, 4000, { label: '元に戻す', fn: undo });
+    return true;
+  }
+  async function quickPaste() {
+    let txt = '';
+    try { txt = await readClip(); } catch (e) { txt = ''; }
+    if (txt && txt.trim() && applyPasted(txt)) return;
+    openImport();
+    toast('クリップボードを読めませんでした。欄を長押し（PCは Ctrl+V）して貼り付けてください', 4000);
+    $('#impPos').focus();
+  }
   // WebUI の「PNG Info」形式（本文 / Negative prompt: / Steps: …）を分ける
   function splitParams(txt) {
     let t = String(txt || '').replace(/\r/g, '').trim();
@@ -2205,6 +2238,15 @@
     return navigator.clipboard.readText();
   }
   $$('[data-import]').forEach(b => b.addEventListener('click', openImport));
+  $$('[data-qpaste]').forEach(b => b.addEventListener('click', quickPaste));
+  // PC：入力欄の外で Ctrl+V を押したら、そのまま反映する
+  document.addEventListener('paste', e => {
+    const el = e.target;
+    if (el && el.closest && el.closest('input, textarea, select, [contenteditable]')) return;
+    if (document.querySelector('dialog[open]') || S.view === 'gallery') return;
+    const txt = e.clipboardData && e.clipboardData.getData('text');
+    if (txt && txt.trim() && applyPasted(txt)) e.preventDefault();
+  });
   $('#impClear').addEventListener('click', () => { $('#impPos').value = ''; $('#impNeg').value = ''; $('#impPos').focus(); });
   $('#impClip').addEventListener('click', async () => {
     let txt = '';
@@ -2218,7 +2260,7 @@
   $('#impApply').addEventListener('click', () => {
     S.pos = P.parse($('#impPos').value); S.neg = P.parse($('#impNeg').value);
     renderPrompt();
-    const unknown = S.pos.concat(S.neg).filter(i => !P.isLora(i) && !P.lookup(i.t)).map(i => i.t);
+    const unknown = unknownTags();
     toast(`${S.pos.length + S.neg.length} 個のタグを読み込みました`);
     if (unknown.length) renderImportNew(unknown); else $('#dlgImport').close();
   });

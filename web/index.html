@@ -58,7 +58,7 @@
         <label class="ck"><input type="checkbox" id="optSort" checked>最適な順序に並べ替え</label>
       </div>
       <div class="sec">
-        <div class="out-h"><span>Positive</span><span class="out-a"><button class="btn sm" data-import>貼り付け</button><button class="btn sm pos" data-copy="pos">コピー</button></span></div>
+        <div class="out-h"><span>Positive</span><span class="out-a"><button class="btn sm" data-qpaste title="クリップボードのプロンプトで置き換える（Ctrl+V でも可）">貼り付け</button><button class="btn sm pos" data-copy="pos">コピー</button></span></div>
         <div class="out" id="outP"></div>
         <div class="out-h"><span>Negative</span><button class="btn sm neg" data-copy="neg">コピー</button></div>
         <div class="out" id="outN"></div>
@@ -120,9 +120,10 @@
 
   <!-- 選んだタグ（スマホ） -->
   <div class="tray" id="tray">
-    <button class="tray-h" id="trayOpen"><b id="trayCount"></b><span id="trayTok"></span><span class="grab">開く ▴</span></button>
+    <div class="progress tray-prog" data-progress hidden><div class="bar"><i></i></div></div>
+    <button class="tray-h" id="trayOpen"><b id="trayCount"></b><span id="trayTok"></span><span class="prog-t tray-t" data-progtext></span><span class="grab">開く ▴</span></button>
     <div class="mini" id="trayMini"></div>
-    <div class="tray-a"><button class="btn" data-undo aria-label="元に戻す">↶</button><button class="btn" data-import>貼り付け</button><button class="btn primary grow" data-go="gen">生成へ ▸</button></div>
+    <div class="tray-a"><button class="btn" data-undo aria-label="元に戻す">↶</button><button class="btn" data-qpaste>貼り付け</button><button class="btn primary grow" data-generate>生成する</button></div>
   </div>
 
   <nav class="bottomnav" aria-label="画面切り替え">
