@@ -123,11 +123,29 @@
     renderPalette();
     if ($('#dlgSettings').open) renderHiddenTags();
   }
-  function hideTag(en) {
-    if (P.isHidden(en)) return;
-    const before = S.lib.hidden.slice();
-    setHiddenList(before.concat([en]));
-    toast('', 5000, { label: '元に戻す', fn: () => setHiddenList(before) });
+  // 足したタグ・消したタグなどの変更を、まとめて元に戻せるように控えておく
+  const LIB_KEYS = ['mytags', 'hidden', 'favs', 'artists'];
+  const libSnap = () => JSON.stringify(LIB_KEYS.map(k => S.lib[k]));
+  function libBack(snap) {
+    JSON.parse(snap).forEach((v, i) => { S.lib[LIB_KEYS[i]] = v; });
+    P.setHidden(S.lib.hidden); P.setArtists(S.lib.artists); tagsChanged();
+  }
+  function tagsChanged() {
+    indexMyTags(); libChanged(); renderPalette(); renderPrompt();
+    if ($('#dlgSettings').open) renderHiddenTags();
+  }
+  const dropMine = en => { const k = P.norm(en); Object.keys(S.lib.mytags).forEach(c => { S.lib.mytags[c] = S.lib.mytags[c].filter(x => P.norm(x[0]) !== k); }); };
+  // 消す：自分で足したタグは辞書から削除し、もとからあるタグは一覧と検索に出さない
+  function deleteTag(en) {
+    const before = libSnap(), k = P.norm(en);
+    if (P.isOwn(en)) {
+      dropMine(en);
+      S.lib.favs = S.lib.favs.filter(t => P.norm(t) !== k); S.lib.artists = S.lib.artists.filter(t => t !== k);
+      P.setArtists(S.lib.artists);
+    } else if (P.isHidden(en)) return;
+    else { S.lib.hidden = S.lib.hidden.concat([en]); P.setHidden(S.lib.hidden); }
+    tagsChanged();
+    toast('', 5000, { label: '元に戻す', fn: () => libBack(before) });
   }
   function restoreTag(en) { setHiddenList(S.lib.hidden.filter(t => P.norm(t) !== P.norm(en))); }
   function renderHiddenTags() {
@@ -135,7 +153,7 @@
     $('#hiddenTags').innerHTML = list.length
       ? list.map(t => { const ja = P.jaLabel(t); return `<span class="hidtag"><span>${esc(ja || t)}${ja ? ` <small>${esc(t)}</small>` : ''}</span><button class="btn sm" data-unhide="${esc(t)}">戻す</button></span>`; }).join('')
         + (list.length > 1 ? `<button class="btn sm" data-unhide-all>すべて戻す</button>` : '')
-      : '<p class="note">ありません。タグの一覧で「整理」を押すと、要らないタグを押して消せます。</p>';
+      : '<p class="note">ありません。タグの一覧で「整理」を押してから、要らないタグを押すと消せます。</p>';
   }
   function setEdit(on) {
     S.edit = !!on;
@@ -144,10 +162,10 @@
     renderHint();
   }
 
-  // ── マイタグ・カテゴリ ──
+  // ── 足したタグ・カテゴリ ──
   function indexMyTags() {
     CATS = P.setCustomCats(S.lib.cats || []);
-    Object.entries(S.lib.mytags).forEach(([cat, list]) => list.forEach(([en, ja]) => P.indexTag(en, ja || en, P.CAT[cat] ? cat : 'other', true)));
+    P.setMine(S.lib.mytags);
   }
   indexMyTags();
   const catOf = id => CATS.find(c => c.id === id);
@@ -213,7 +231,7 @@
     const label = ja && ja !== en ? ja : en;
     const mono = label === en;
     const sub = !mono && S.prefs.en ? `<span class="en">${esc(en)}</span>` : '';
-    return `<button class="tag ${extra.mine ? 'mine' : ''} ${extra.raw ? 'raw' : ''} ${extra.dan ? 'dan' : ''}" data-en="${esc(en)}"${extra.ja ? ` data-ja="${esc(extra.ja)}"` : ''}${extra.cat ? ` data-cat="${esc(extra.cat)}"` : ''} title="${esc(en)}"><span class="ja ${mono ? 'mono' : ''}">${esc(label)}</span>${sub}${extra.note ? `<span class="cnt">${esc(extra.note)}</span>` : ''}</button>`;
+    return `<button class="tag ${extra.own ? 'own' : ''} ${extra.raw ? 'raw' : ''} ${extra.dan ? 'dan' : ''} ${extra.gone ? 'gone' : ''}" data-en="${esc(en)}" title="${esc(en)}"><span class="ja ${mono ? 'mono' : ''}">${esc(label)}${extra.own ? '<i class="own-dot" title="自分で足したタグ"></i>' : ''}</span>${sub}${extra.note ? `<span class="cnt">${esc(extra.note)}</span>` : ''}</button>`;
   }
   const group = (title, inner, sub) => `<div class="group"><h3>${esc(title)}${sub ? ` <small>${esc(sub)}</small>` : ''}</h3><div class="tags">${inner}</div></div>`;
   const okTag = (en, x) => !P.isHidden(en) && (S.prefs.adult || !(x || (P.lookup(en) || {}).adult));
@@ -223,36 +241,28 @@
     const neg = !q && catOf(S.cat) && catOf(S.cat).negative;
     const touch = matchMedia('(pointer: coarse)').matches;
     if (S.edit) {
-      $('#hint').innerHTML = `<span><b class="ed">整理中</b>：${touch ? 'タップ' : 'クリック'}したタグを${S.cat === 'fav' && !S.q.trim() ? 'お気に入りから外します' : '一覧から消します'}</span><span>終わったら「整理」をもう一度押してください</span>`;
+      $('#hint').innerHTML = `<span><b class="ed">整理中</b>：${touch ? 'タップ' : 'クリック'}したタグを${S.cat === 'fav' && !S.q.trim() ? 'お気に入りから外します' : '消します'}</span><span>終わったら「整理」をもう一度押してください</span>`;
       return;
     }
     if (!q && S.cat === 'series' && S.series == null) {
-      $('#hint').innerHTML = '<span>「›」の付いた作品は、押すとキャラクターと衣装が出ます</span><span>作品名のタグは中で選べます</span>';
+      $('#hint').innerHTML = '<span>「›」の付いた作品は、押すとキャラクターと衣装が出ます</span><span>作品名のタグは開いた画面で選べます</span>';
       return;
     }
     $('#hint').innerHTML = neg
       ? `<span>このカテゴリのタグは <b class="ng">ネガティブ</b> に入ります</span>`
-      : touch ? `<span>タップ：<b class="ps">ポジティブ</b>（もう一度で外す）</span><span>長押し：詳しく（<b class="ng">ネガティブ</b>・お気に入りなど）</span>`
-        : `<span>クリック：<b class="ps">ポジティブ</b>（もう一度で外す）</span><span>右クリック：詳しく（<b class="ng">ネガティブ</b>・お気に入りなど）</span>`;
+      : touch ? `<span>タップ：<b class="ps">ポジティブ</b>（もう一度で外す）</span><span>長押し：<b class="ng">ネガティブ</b>・お気に入り・直す・消す</span>`
+        : `<span>クリック：<b class="ps">ポジティブ</b>（もう一度で外す）</span><span>右クリック：<b class="ng">ネガティブ</b>・お気に入り・直す・消す</span>`;
   }
 
   // お気に入りのタグ。カテゴリの並び順でまとめる
-  function favCat(t) {
-    const i = P.lookup(t);
-    if (i && i.cat) return i.cat;
-    return Object.keys(S.lib.mytags).find(c => S.lib.mytags[c].some(x => x[0] === t)) || 'other';
-  }
-  function favJa(t) {
-    for (const c of Object.keys(S.lib.mytags)) { const x = S.lib.mytags[c].find(y => y[0] === t); if (x && x[1]) return x[1]; }
-    return P.jaLabel(t);
-  }
+  const favCat = t => (P.lookup(t) || {}).cat || 'other';
   function renderFavs() {
     const list = S.lib.favs.filter(t => okTag(t));
-    if (!list.length) return '<p class="empty">お気に入りのタグはまだありません。<br>選んだタグを長押し（PCは右クリック）して「☆ お気に入りに入れる」を押すと、ここに並びます。</p>';
+    if (!list.length) return '<p class="empty">お気に入りのタグはまだありません。<br>タグを長押し（PCは右クリック）して「☆ お気に入りに入れる」を押すと、ここに並びます。</p>';
     const order = visibleCats().map(c => c.id), by = new Map();
     byUse(list).forEach(t => { const c = favCat(t); if (!by.has(c)) by.set(c, []); by.get(c).push(t); });
     return Array.from(by.keys()).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999))
-      .map(c => group((catOf(c) || { name: 'その他' }).name, by.get(c).map(t => tagBtn(t, favJa(t))).join(''))).join('');
+      .map(c => group((catOf(c) || { name: 'その他' }).name, by.get(c).map(t => tagBtn(t, P.jaLabel(t), { own: P.isOwn(t) })).join(''))).join('');
   }
   function toggleTagFav(t) {
     const on = S.lib.favs.includes(t);
@@ -271,16 +281,13 @@
       if (c.id === 'series') { $('#palette').innerHTML = renderSeries() || '<p class="empty">作品がありません。</p>'; markPalette(); return; }
       if (c.id === 'style') html += styleSetsHtml();
       c.groups.forEach(g => {
-        const t = byUse(g.tags.filter(([en, , x]) => okTag(en, x)), x => x[0]);
-        if (t.length) html += group(g.name, t.map(([en, ja]) => tagBtn(en, ja)).join(''));
+        const t = byUse(g.tags.filter(([en, , x]) => okTag(en, x) && P.lookup(en).place), x => x[0]);
+        if (t.length) html += group(g.name, t.map(([en]) => tagBtn(en, P.jaLabel(en))).join(''));
       });
-      const mine = byUse((S.lib.mytags[c.id] || []).filter(([en]) => okTag(en)), x => x[0]);
-      if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
-      if (P.dictState === 'ready') {
-        const all = byUse(P.dictForCat(c.id, S.prefs.adult), e => e.t);
-        if (all.length) html += dictGroups(c, all);
-      } else if (P.dictState === 'loading') html += '<p class="empty">辞書を読み込んでいます…</p>';
-      if (!html) html = '<p class="empty">まだタグがありません。上の検索から探して追加するか、選んだタグを「マイタグ」に登録してください。</p>';
+      const d = P.dictForCat(c.id, S.prefs.adult), all = byUse(d.own, e => e.t).concat(byUse(d.list, e => e.t));
+      if (all.length) html += dictGroups(c, all);
+      if (P.dictState === 'loading') html += '<p class="empty">辞書を読み込んでいます…</p>';
+      if (!html) html = '<p class="empty">このカテゴリにはまだタグがありません。検索で見つけたタグを長押し（PCは右クリック）して「直す」を押すと、ここへ移せます。</p>';
     }
     $('#palette').innerHTML = html;
     markPalette();
@@ -293,7 +300,7 @@
     all.forEach(e => { const k = e.sub || ''; if (!by.has(k)) by.set(k, []); by.get(k).push(e); });
     if (by.size === 1 && by.has('')) {
       const n = S.dictShown[c.id] || DICT_PAGE;
-      return group('辞書のタグ', all.slice(0, n).map(e => tagBtn(e.t, e.ja)).join(''), `よく使う順・${all.length} 語`)
+      return group('辞書のタグ', all.slice(0, n).map(e => tagBtn(e.t, e.ja, { own: e.own })).join(''), `よく使う順・${all.length} 語`)
         + (all.length > n ? more(c.id, all.length - n) : '');
     }
     const subs = c.subs || [];
@@ -302,7 +309,7 @@
       `<button class="subj" data-subjump="${i}">${esc(x || 'その他')}<small>${by.get(x).length}</small></button>`).join('')}</div>`;
     order.forEach((x, i) => {
       const list = by.get(x), key = c.id + ':' + x, n = S.dictShown[key] || SUB_PAGE;
-      h += `<div class="subg" data-subg="${i}">${group(x || 'その他', list.slice(0, n).map(e => tagBtn(e.t, e.ja)).join(''), `${list.length} 語`)}`
+      h += `<div class="subg" data-subg="${i}">${group(x || 'その他', list.slice(0, n).map(e => tagBtn(e.t, e.ja, { own: e.own })).join(''), `${list.length} 語`)}`
         + (list.length > n ? more(key, list.length - n) : '') + '</div>';
     });
     return h;
@@ -320,8 +327,8 @@
       if (g) {
         const name = g.series ? g.series.ja || g.series.t : 'その他の作品';
         let h = `<div class="sback"><button class="btn sm" data-sback>← 作品の一覧</button><b>${esc(name)}</b><small>${cntText(g)}</small></div>`;
-        if (g.series) h += group('作品名', tagBtn(g.series.t, g.series.ja));
-        if (g.chars.length) h += group('キャラクター', byUse(g.chars, e => e.t).map(e => tagBtn(e.t, e.ja)).join(''), 'よく使う順');
+        if (g.series) h += group('作品名', tagBtn(g.series.t, g.series.ja, { own: g.series.own }));
+        if (g.chars.length) h += group('キャラクター', byUse(g.chars, e => e.t).map(e => tagBtn(e.t, e.ja, { own: e.own })).join(''), 'よく使う順');
         if (g.costumes.length) h += group('衣装', byUse(g.costumes, e => e.t).map(e => tagBtn(e.t, e.ja)).join(''), 'よく使う順');
         if (!g.chars.length && !g.costumes.length) h += '<p class="empty">この作品のキャラクターは辞書にありません。</p>';
         return h;
@@ -329,14 +336,12 @@
       S.series = null;
     }
     let html = '';
-    const mine = byUse(['series', 'character'].flatMap(id => S.lib.mytags[id] || []).filter(([en]) => okTag(en)), x => x[0]);
-    if (mine.length) html += group('マイタグ', mine.map(([en, ja]) => tagBtn(en, ja, { mine: true })).join(''));
     // 作品は、作品名とそのキャラ・衣装を使った回数の合計で並べる
     const gUse = g => (g.series ? useOf(g.series.t) : 0) + g.chars.concat(g.costumes).reduce((n, e) => n + useOf(e.t), 0);
     const gsSorted = gs.map((g, i) => [g, gUse(g), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(a => a[0]);
     html += group('作品', gsSorted.map(g => {
       // キャラのいない作品は、ふつうのタグとしてその場で選べるようにする
-      if (g.series && !g.chars.length && !g.costumes.length) return tagBtn(g.series.t, g.series.ja);
+      if (g.series && !g.chars.length && !g.costumes.length) return tagBtn(g.series.t, g.series.ja, { own: g.series.own });
       const en = g.series ? g.series.t : '', label = g.series ? g.series.ja || en : 'その他の作品';
       const sub = S.prefs.en && en && label !== en ? `<span class="en">${esc(en)}</span>` : '';
       return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${cntText(g)} ›</span></button>`;
@@ -345,24 +350,19 @@
   }
 
   function renderSearch(q) {
-    const res = P.search(q, S.prefs.adult, 150);
-    const name = id => (P.CAT[id] ? P.CAT[id].name : '');
+    const res = P.search(q, S.prefs.adult, 150), gone = P.search(q, S.prefs.adult, 40, true);
+    const where = r => (P.CAT[r.cat] ? P.CAT[r.cat].name : '') + (r.sub ? '・' + r.sub : '');
     let html = res.length
-      ? group(`「${q}」の検索結果`, byUse(res, r => r.t).map(r => tagBtn(r.t, r.ja, { mine: r.mine, note: name(r.cat) + (r.sub ? '・' + r.sub : '') })).join(''), res.length >= 150 ? '上位 150 件' : `${res.length} 件`)
-      : `<p class="empty">「${esc(q)}」に一致するタグは見つかりませんでした。</p>`;
-    const exact = res.some(r => P.norm(r.t) === P.norm(q) || (r.ja && r.ja === q));
-    if (hasJa(q)) {
-      if (!res.length) html += '<p class="empty">辞書にない言葉は、英語のタグで入力するとそのまま使えます。</p>';
-    } else if (P.isHidden(q)) {
-      html += `<p class="empty">「${esc(q)}」は消したタグです。 <button class="link" data-unhide-q="${esc(q)}">一覧に戻す</button></p>`;
-    } else if (!exact) {
-      html += group('辞書にないタグ', tagBtn(q, '', { raw: true, note: 'このまま使う' }));
-    }
+      ? group(`「${q}」の検索結果`, byUse(res, r => r.t).map(r => tagBtn(r.t, r.ja, { own: r.own, note: where(r) })).join(''), res.length >= 150 ? '上位 150 件' : `${res.length} 件`)
+      : gone.length ? '' : `<p class="empty">「${esc(q)}」は辞書にありません。</p>`;
+    if (gone.length) html += group('消したタグ', gone.map(r => tagBtn(r.t, r.ja, { gone: true, note: '戻す' })).join(''), '押すと一覧に戻ります');
+    const exact = res.concat(gone).some(r => P.norm(r.t) === P.norm(q) || (r.ja && r.ja === q));
+    if (!exact && !hasJa(q)) html += group('辞書に無いタグ', tagBtn(q, '', { raw: true, note: 'このまま使う' }));
     return html + danHtml(q);
   }
-  // Danbooru で探す（辞書に無いキャラ・作品・絵師など）。選ぶとマイタグに登録してプロンプトに入れる
+  // Danbooru で探す（辞書に無いキャラ・作品・絵師など）。選ぶと登録の画面を開く
   let DAN = { q: '', items: null, busy: false, error: '' };
-  const DAN_CAT = { character: 'キャラ', series: '作品', style: '絵師', other: '' };
+  const DAN_CAT = { character: 'キャラ', series: '作品', style: '作家', other: '' };
   function danHtml(q) {
     if (!S.online) return '';
     if (DAN.q !== q || (!DAN.items && !DAN.busy && !DAN.error)) return `<div class="dan"><button class="btn sm" data-dan="${esc(q)}">「${esc(q)}」を Danbooru で探す</button></div>`;
@@ -373,17 +373,17 @@
     const btn = it => {
       const known = !!P.lookup(it.t);
       const note = [DAN_CAT[it.cat], fmtCount(it.count), known ? '辞書にあり' : ''].filter(Boolean).join('・');
-      return tagBtn(it.t, it.ja || it.t, { note, ja: known ? '' : (it.ja || it.t), cat: known ? '' : it.cat, dan: true });
+      return tagBtn(it.t, (known && P.jaLabel(it.t)) || it.ja || it.t, { note, own: P.isOwn(it.t), dan: true });
     };
     // 絵師は作例のサムネを添える（全年齢・評価の高い順に3枚）
     const arts = items.filter(it => it.cat === 'style').slice(0, 8), rest = items.filter(it => !arts.includes(it));
     let h = '';
     if (arts.length) {
       setTimeout(() => arts.forEach(it => loadSamp(it.t)));
-      h += `<div class="group"><h3>Danbooru の絵師 <small>作例つき・押すと入れます</small></h3><div class="dan-arts">`
+      h += `<div class="group"><h3>Danbooru の作家（絵師） <small>作例付き・辞書に無いタグは登録してから入ります</small></h3><div class="dan-arts">`
         + arts.map(it => `<div class="dan-art">${btn(it)}<div class="dan-th" data-samp="${esc(it.t)}">${sampHtml(it.t)}</div></div>`).join('') + '</div></div>';
     }
-    if (rest.length) h += group('Danbooru の検索結果', rest.map(btn).join(''), '押すと辞書（マイタグ）に追加して入れます');
+    if (rest.length) h += group('Danbooru の検索結果', rest.map(btn).join(''), '辞書に無いタグは登録してから入ります');
     return h;
   }
   // ── 画風セット：作家タグと強さの組み合わせに名前を付けて保存し、まとめて差し替える ──
@@ -391,7 +391,7 @@
   function styleSetsHtml() {
     const cur = S.pos.filter(i => P.isArtist(i.t)), sets = S.lib.stylesets;
     if (!sets.length && !cur.length) {
-      return '<div class="group"><h3>画風セット</h3><p class="note">作家（絵師）タグを入れると、強さの組み合わせごと名前を付けて保存できます。絵師は上の検索から Danbooru で探せます。</p></div>';
+      return '<div class="group"><h3>画風セット</h3><p class="note">作家（絵師）タグを入れると、組み合わせと強さに名前を付けて保存できます。作家は上の検索欄から Danbooru で探せます。</p></div>';
     }
     const same = x => x.items.length === cur.length && x.items.every(a => cur.some(b => b.t === a.t && P.round(b.w) === P.round(a.w)));
     const chip = x => `<span class="pchip user ${same(x) ? 'on' : ''}" data-sset="${esc(x.id)}" role="button" tabindex="0" title="${esc(x.items.map(wLabel).join(', '))}">${esc(x.name)}<span class="x" data-delsset="${esc(x.id)}" role="button" aria-label="${esc(x.name)} を削除">✕</span></span>`;
@@ -408,7 +408,7 @@
   function saveStyleSet() {
     const cur = S.pos.filter(i => P.isArtist(i.t));
     if (!cur.length) { toast('作家タグが入っていません'); return; }
-    openPick('画風セットとして保存', `<p class="note">${esc(cur.map(wLabel).join('、'))}</p><form class="row" id="ssForm"><input class="input" id="ssName" placeholder="セットの名前（例：水彩ふんわり）" required><button class="btn primary" type="submit">保存</button></form>`, () => false);
+    openPick('画風セットとして保存', `<p class="note">${esc(cur.map(wLabel).join('、'))}</p><form class="row" id="ssForm"><input class="input" id="ssName" placeholder="セットの名前（例：水彩風）" required><button class="btn primary" type="submit">保存</button></form>`, () => false);
     $('#ssForm').addEventListener('submit', ev => {
       ev.preventDefault();
       const name = $('#ssName').value.trim(); if (!name) return;
@@ -438,17 +438,6 @@
     DAN.busy = false;
     if (S.q.trim() === q) renderPalette();
   }
-  // Danbooru の結果を初めて使うとき、マイタグとして辞書に登録する
-  function adoptDan(b) {
-    const en = b.dataset.en, cat = b.dataset.cat;
-    if (b.classList.contains('dan') && DAN.items && DAN.items.some(it => it.t === en && it.cat === 'style')) markArtist(en, true);
-    if (!b.classList.contains('dan') || !cat || P.lookup(en)) return;
-    const ja = b.dataset.ja || en, id = catOf(cat) || cat === 'character' ? cat : 'other';
-    S.lib.mytags[id] = (S.lib.mytags[id] || []).concat([[en, ja]]);
-    indexMyTags(); libChanged();
-    toast(`「${ja}」を辞書（マイタグ）に追加しました`, 3000);
-  }
-
   // 選択状態だけを付け直す（並べ直さないので、スクロール位置が保たれる）
   function markPalette() {
     const pm = new Map(S.pos.map(i => [i.t, i])), nm = new Map(S.neg.map(i => [i.t, i]));
@@ -496,20 +485,28 @@
     renderPrompt(); renderLoraItems();
     toast('', 3500, { label: '元に戻す', fn: undo });
   }
+  // 辞書に無いタグ。LoRA の呼び出しワードと、用意してあるネガティブのセットの語は数えない
+  function isUnknown(it) {
+    if (P.dictState !== 'ready' || P.isLora(it) || P.isGroup(it) || P.lookup(it.t)) return false;
+    const k = P.norm(it.t);
+    if (NEGSETS.some(x => x.neg.some(t => P.norm(t) === k))) return false;
+    return !S.pos.some(x => P.isLora(x) && P.norm(catEntry('l', P.loraName(x.t)).trig || '') === k);
+  }
+  const unknownTags = () => Array.from(new Set(S.pos.concat(S.neg).filter(isUnknown).map(i => i.t)));
   const groupLabel = t => P.groupOpts(t).map(x => P.jaLabel(x) || x).join(' / ');
   function chipHtml(it, type, drag) {
-    const lora = P.isLora(it), grp = P.isGroup(it);
+    const lora = P.isLora(it), grp = P.isGroup(it), no = isUnknown(it);
     const ja = lora || grp ? '' : P.jaLabel(it.t);
     const label = lora ? P.loraName(it.t) : grp ? groupLabel(it.t) : ja || it.t;
     const w = P.round(it.w) === 1 ? '' : P.fmtW(it.w);
     const sub = ja && S.prefs.en ? `<span class="e">${esc(it.t)}</span>` : '';
     if (drag && S.wmode && !grp) {
       // 強さを変えるモード：ボタンの入れ子を避けて span にし、− ＋ を両端に付ける
-      return `<span class="chip wm ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''}" data-t="${esc(it.t)}" data-type="${type}" title="${esc(it.t)}">`
+      return `<span class="chip wm ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''} ${no ? 'no' : ''}" data-t="${esc(it.t)}" data-type="${type}" title="${esc(it.t)}">`
         + `<button class="wd" data-wd="-1" aria-label="弱く">−</button><span class="t">${esc(label)}</span>${sub}`
         + `<span class="w">${P.fmtW(it.w)}</span><button class="wd" data-wd="1" aria-label="強く">＋</button></span>`;
     }
-    return `<button class="chip ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''} ${grp ? 'grp' : ''}" data-t="${esc(it.t)}" data-type="${type}"${drag && FINE ? ' draggable="true"' : ''} title="${esc(lora ? 'LoRA ' + label : grp ? 'ランダム枠：' + it.t : it.t)}">${grp ? '<span class="dice" aria-label="ランダム枠">🎲</span>' : ''}<span class="t">${esc(label)}</span>${sub}${w ? `<span class="w">${w}</span>` : ''}</button>`;
+    return `<button class="chip ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''} ${grp ? 'grp' : ''} ${no ? 'no' : ''}" data-t="${esc(it.t)}" data-type="${type}"${drag && FINE ? ' draggable="true"' : ''} title="${esc(lora ? 'LoRA ' + label : grp ? 'ランダム枠：' + it.t : it.t)}">${grp ? '<span class="dice" aria-label="ランダム枠">🎲</span>' : ''}${no ? '<span class="q" aria-label="辞書に無いタグ">?</span>' : ''}<span class="t">${esc(label)}</span>${sub}${w ? `<span class="w">${w}</span>` : ''}</button>`;
   }
   const buildPos = () => P.build(S.pos, S.opt);
   const buildNeg = () => P.build(S.neg, Object.assign({}, S.opt, { brk: false }));
@@ -518,6 +515,8 @@
     $('#chipsP').innerHTML = pos.length ? pos.map(i => chipHtml(i, 'pos', true)).join('') : '<span class="empty">タグを押すと、ここに並びます</span>';
     $('#chipsN').innerHTML = neg.length ? neg.map(i => chipHtml(i, 'neg', true)).join('') : '<span class="empty">ネガティブのタグはまだありません</span>';
     $('#trayMini').innerHTML = pos.map(i => chipHtml(i, 'pos')).concat(neg.map(i => chipHtml(i, 'neg'))).join('') || '<span class="empty">タグを押すと、ここに並びます</span>';
+    const un = unknownTags().length;
+    $$('[data-unknown]').forEach(b => { b.hidden = !un; b.textContent = `未登録 ${un}`; });
     $('#trayCount').textContent = `${S.pos.length} タグ` + (S.neg.length ? ` ／ ネガ ${S.neg.length}` : '');
     $('#genSummary').innerHTML = pos.length
       ? pos.map(i => chipHtml(i, 'pos')).join('') + (neg.length ? `<span class="tok">ネガティブ ${neg.length} 個</span>` : '')
@@ -665,7 +664,7 @@
   $('#pickBody').addEventListener('click', e => { if (pickHandler && pickHandler(e)) $('#dlgPick').close(); });
   $('#pickBody').addEventListener('submit', e => e.preventDefault());
 
-  // ── ライブラリ（マイタグ・プリセット・カテゴリ）の同期 ──
+  // ── ライブラリ（足したタグ・プリセット・カテゴリなど）の同期 ──
   let libTimer = null;
   function libChanged() {
     S.lib.updated = Date.now();
@@ -689,36 +688,167 @@
     } catch (e) { /* つながらないときは同期しない */ }
   }
 
-  // マイタグに登録（カテゴリと日本語名を選ぶ）
-  function registerMyTag(en, after) {
-    const info = P.lookup(en) || {};
-    let cur = Object.keys(S.lib.mytags).find(c => S.lib.mytags[c].some(x => x[0] === en));
-    let cat = cur || info.cat || (S.cat !== 'fav' && catOf(S.cat) ? S.cat : 'other');
-    const ja0 = cur ? S.lib.mytags[cur].find(x => x[0] === en)[1] : info.ja && info.ja !== en ? info.ja : '';
-    const grid = () => visibleCats().map(c => `<button type="button" class="btn sm ${c.id === cat ? 'on' : ''}" data-pickcat="${esc(c.id)}">${esc(c.name)}</button>`).join('');
-    openPick('マイタグに登録', `<p class="note"><code>${esc(en)}</code></p>
-      <div class="field"><label for="mtJa">日本語名</label><input class="input" id="mtJa" value="${esc(ja0)}" placeholder="空なら英語のまま表示"></div>
-      <div class="field"><label>カテゴリ</label><div class="pick-grid" id="mtCats">${grid()}</div></div>
-      <div class="row2">${cur ? '<button type="button" class="btn danger" data-mtdel>マイタグから外す</button>' : ''}<button type="button" class="btn primary" data-mtsave>登録</button></div>`, e => {
-      const c = e.target.closest('[data-pickcat]');
-      if (c) { cat = c.dataset.pickcat; $('#mtCats').innerHTML = grid(); return false; }
-      const del = e.target.closest('[data-mtdel]');
-      if (del) {
-        S.lib.mytags[cur] = S.lib.mytags[cur].filter(x => x[0] !== en);
-        libChanged(); renderPalette(); renderPrompt(); toast('マイタグから外しました');
-        return true;
-      }
-      if (!e.target.closest('[data-mtsave]')) return false;
-      const ja = $('#mtJa').value.trim();
-      Object.keys(S.lib.mytags).forEach(k => { S.lib.mytags[k] = S.lib.mytags[k].filter(x => x[0] !== en); });
-      (S.lib.mytags[cat] = S.lib.mytags[cat] || []).push([en, ja || en]);
-      P.indexTag(en, ja || en, cat, true);
-      libChanged(); renderPalette(); renderPrompt();
-      toast(`「${ja || en}」を ${catOf(cat).name} に登録しました`);
-      if (after) after();
-      return true;
-    });
+  // ── 登録する・直す ──
+  // 登録は1個でもまとめてでも同じ画面。行ごとに 日本語名・カテゴリ・小分け（キャラクターは作品）を決める
+  let REG = null;
+  const regCats = () => CATS.filter(c => S.prefs.adult || !c.adult);
+  const seriesName = k => P.jaLabel(k) || k;
+  function placeText(r) {
+    const c = P.CAT[r.cat] || P.CAT.other;
+    const sub = r.cat === 'character' ? (r.sub ? r.sja || seriesName(r.sub) : 'その他の作品') : r.sub || r.group || '';
+    return c.name + (sub ? ' › ' + sub : '');
   }
+  function placeHtml(r, i) {
+    const c = CATS.find(x => x.id === r.cat) || {};
+    let h = `<div class="field"><div class="lab">カテゴリ</div><div class="rgrid">${regCats().map(x => `<button type="button" class="btn sm ${x.id === r.cat ? 'on' : ''}" data-rc="${esc(x.id)}">${esc(x.name)}</button>`).join('')}</div></div>`;
+    if (r.cat === 'character') {
+      const list = P.seriesGroups(true).filter(g => g.series).map(g => [g.series.key, g.series.ja || g.series.t]);
+      if (r.sub && !list.some(x => x[0] === r.sub)) list.unshift([r.sub, r.sja || r.sub]);
+      h += `<div class="field"><label for="rs${i}">作品</label><select class="input" id="rs${i}" data-rs><option value="">その他の作品</option>${list.map(([k, n]) => `<option value="${esc(k)}" ${k === r.sub ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
+      return h;
+    }
+    // もとの場所が手選びのグループ（髪色など）のタグは、そのグループも選べるようにする
+    const subs = (r.group0 && r.cat === r.cat0 ? [['', r.group0]] : []).concat((c.subs || []).map(x => [x, x]));
+    if (subs.length) h += `<div class="field"><div class="lab">小分け</div><div class="rgrid">${subs.map(([v, n]) => `<button type="button" class="btn sm ${v === r.sub ? 'on' : ''}" data-rsub="${esc(v)}">${esc(n)}</button>`).join('')}</div></div>`;
+    return h;
+  }
+  function pickPlace(e, r) {
+    const c = e.target.closest('[data-rc]'), s = e.target.closest('[data-rsub]');
+    if (c) {
+      if (c.dataset.rc === r.cat) return false;
+      r.cat = c.dataset.rc; r.touched = true;
+      r.sub = r.cat === 'character' ? r.ser || '' : r.b && r.cat === r.cat0 ? r.b.sub : P.subOf(r.t, r.cat);
+      return true;
+    }
+    if (s) { r.sub = s.dataset.rsub; r.touched = true; return true; }
+    return false;
+  }
+  function openReg(title, body, foot) {
+    $('#regTitle').textContent = title; $('#regBody').innerHTML = body; $('#regFoot').innerHTML = foot;
+    if (!$('#dlgReg').open) $('#dlgReg').showModal();
+  }
+  function openRegister(tags, into) {
+    tags = Array.from(new Set(tags)); if (!tags.length) return;
+    const rows = tags.map(t => {
+      const g = P.guess(t), c = P.CAT[g.cat];
+      if (c && c.adult && !S.prefs.adult) { g.cat = 'other'; g.sub = P.subOf(t, 'other'); }
+      return { t, on: true, open: false, ja: '', cat: g.cat, sub: g.sub, ser: g.cat === 'character' ? g.sub : '', sja: '', state: S.online ? 'busy' : 'guess', touched: false };
+    });
+    REG = { rows, into, note: S.online ? 'busy' : 'off' };
+    renderRegister();
+    if (S.online) lookupRows(REG);
+  }
+  async function lookupRows(ctx) {
+    let items = null;
+    try { items = (await Api.danLookup(ctx.rows.map(r => r.t))).items; } catch (e) { ctx.error = e.message; }
+    if (REG !== ctx || !$('#dlgReg').open) return;
+    ctx.note = items ? 'ok' : 'err';
+    const found = new Map((items || []).map(x => [x.t, x]));
+    ctx.rows.forEach(r => {
+      const x = found.get(r.t);
+      r.state = !items ? 'guess' : !x ? 'none' : x.cat === 'other' ? 'guess' : 'sure';
+      if (!x) return;
+      if (!r.ja && !r.jaTouched) r.ja = x.ja || '';
+      if (x.series) { r.ser = P.norm(x.series); r.sja = P.isSeries(r.ser) ? '' : x.series_ja || x.series; }
+      if (r.touched || x.cat === 'other') return;
+      r.cat = x.cat; r.sub = x.cat === 'character' ? r.ser : x.cat === 'style' ? '作家' : '';
+    });
+    // 日本語の変換中に作り直すと入力が途切れるので、変換が終わってから出す
+    if (regComposing) regLater = true; else renderRegister();
+  }
+  let regComposing = false, regLater = false;
+  $('#dlgReg').addEventListener('compositionstart', () => { regComposing = true; });
+  $('#dlgReg').addEventListener('compositionend', () => { regComposing = false; if (regLater) { regLater = false; setTimeout(renderRegister); } });
+  const REG_NOTE = {
+    busy: 'Danbooru で日本語名と分類を調べています…',
+    ok: 'Danbooru で調べた内容を入れました。違うところを直して登録してください。',
+    off: 'ホストPCにつながっていないため、分類は英語の語から推測しています。',
+    err: 'Danbooru で調べられなかったため、分類は英語の語から推測しています。',
+  };
+  const REG_STATE = { busy: '', sure: '分類は確定', guess: '分類は推測', none: 'Danbooru に無い語' };
+  function renderRegister() {
+    if (!REG) return;
+    const { rows, into } = REG, many = rows.length > 1, n = rows.filter(r => r.on).length;
+    const f = document.activeElement, keep = f && f.closest && f.closest('#regBody') && f.id ? [f.id, f.selectionStart] : null, top = $('#regBody').scrollTop;
+    openReg(many ? `辞書に無いタグ ${rows.length}` : 'タグを登録', `<p class="note">${REG_NOTE[REG.note]}</p>` + rows.map((r, i) =>
+      `<div class="reg ${r.on ? '' : 'off'}" data-ri="${i}"><label class="reg-h">${many ? `<input type="checkbox" data-ron id="ro${i}" ${r.on ? 'checked' : ''}>` : ''}<code>${esc(r.t)}</code><span class="reg-s ${r.state}">${REG_STATE[r.state]}</span></label>`
+      + `<input class="input" id="rj${i}" data-rj value="${esc(r.ja)}" placeholder="日本語名（空なら英語のまま）" aria-label="${esc(r.t)} の日本語名" autocomplete="off">`
+      + `<button type="button" class="reg-p" data-ropen aria-expanded="${r.open}"><span>${esc(placeText(r))}</span><em>${r.open ? '閉じる' : '変える'}</em></button>${r.open ? placeHtml(r, i) : ''}</div>`).join(''),
+      `<button type="button" class="btn primary grow" data-rgo ${n ? '' : 'disabled'}>${many ? `${n} 個を登録` : into ? `登録して${into === 'neg' ? 'ネガティブ' : 'プロンプト'}に入れる` : '登録'}</button>`);
+    $('#regBody').scrollTop = top;
+    const el = keep && document.getElementById(keep[0]);
+    if (el) { el.focus({ preventScroll: true }); if (keep[1] != null && el.setSelectionRange) el.setSelectionRange(keep[1], keep[1]); }
+  }
+  function saveMine(r) {
+    dropMine(r.t);
+    const e = [r.t, (r.ja || '').trim() || r.t];
+    if (r.sub) e.push(r.sub);
+    if (r.cat === 'character' && r.sub && r.sja) e.push(r.sja);
+    (S.lib.mytags[r.cat] = S.lib.mytags[r.cat] || []).unshift(e);
+    S.lib.hidden = S.lib.hidden.filter(t => P.norm(t) !== P.norm(r.t));
+  }
+  function doRegister() {
+    const before = libSnap(), { rows, into } = REG, ok = rows.filter(r => r.on);
+    ok.forEach(r => { saveMine(r); if (r.cat === 'style' && r.sub === '作家') S.lib.artists = Array.from(new Set(S.lib.artists.concat([P.norm(r.t)]))); });
+    P.setHidden(S.lib.hidden); P.setArtists(S.lib.artists);
+    REG = null; $('#dlgReg').close(); tagsChanged();
+    if (into) ok.forEach(r => { if (!S[into].some(x => x.t === r.t)) pressTag(r.t, into); });
+    toast(ok.length > 1 ? `${ok.length} 個を登録しました` : `「${P.jaLabel(ok[0].t) || ok[0].t}」を登録しました`, 5000,
+      { label: '元に戻す', fn: () => { libBack(before); if (into) undo(); } });
+  }
+  // 直す：名前と置き場所を変える。もとからあるタグは、変えた分だけを控えておき、いつでも元の設定に戻せる
+  let FIX = null;
+  function openFix(t) {
+    const i = P.lookup(t); if (!i) { openRegister([t]); return; }
+    const b = P.base(t), k = P.norm(t), m = Object.values(S.lib.mytags).flat().find(x => P.norm(x[0]) === k);
+    const group0 = b ? b.group : '';
+    FIX = { t: b ? b.t : t, b, ja: P.jaLabel(t), cat: i.cat, sub: i.cat === 'character' ? i.series : i.place && b.curated ? '' : i.sub, ser: i.series, sja: (m && m[3]) || '',
+      group0, cat0: b ? b.cat : '', edited: P.isEdited(t) };
+    renderFix();
+  }
+  function renderFix() {
+    const f = FIX, orig = f.b && f.b.ja !== f.t ? f.b.ja : '', top = $('#regBody').scrollTop;
+    openReg('タグを直す', `<p class="note"><code>${esc(f.t)}</code></p><div class="field"><label for="fixJa">日本語名</label><input class="input" id="fixJa" value="${esc(f.ja)}" placeholder="${orig ? `空なら「${esc(orig)}」` : '空なら英語のまま'}" autocomplete="off"></div>${placeHtml(f, 'f')}`,
+      `${f.edited ? '<button type="button" class="btn" data-fixorig>元の設定に戻す</button>' : ''}<button type="button" class="btn primary grow" data-fixsave>保存</button>`);
+    $('#regBody').scrollTop = top;
+  }
+  function doFix(orig) {
+    const before = libSnap(), f = FIX, b = f.b;
+    if (orig) dropMine(f.t);
+    else {
+      const ja = f.ja.trim(), home = b && (b.cat === 'character' ? b.series : b.sub);
+      const same = b && f.cat === b.cat && f.sub === home;   // 置き場所は元のまま
+      if (same && (!ja || ja === b.ja)) dropMine(f.t);
+      else saveMine(Object.assign({}, f, { ja, sub: same ? '' : f.sub }));
+    }
+    FIX = null; $('#dlgReg').close(); P.setHidden(S.lib.hidden); tagsChanged();
+    toast(orig ? '元の設定に戻しました' : `「${P.jaLabel(f.t) || f.t}」を保存しました`, 5000, { label: '元に戻す', fn: () => libBack(before) });
+  }
+  $('#dlgReg').addEventListener('close', () => { REG = FIX = null; });
+  $('#dlgReg').addEventListener('click', e => {
+    if (FIX) {
+      if (e.target.closest('[data-fixsave]')) doFix(false);
+      else if (e.target.closest('[data-fixorig]')) doFix(true);
+      else if (pickPlace(e, FIX)) renderFix();
+      return;
+    }
+    if (!REG) return;
+    if (e.target.closest('[data-rgo]')) { doRegister(); return; }
+    const el = e.target.closest('[data-ri]'), r = el && REG.rows[+el.dataset.ri]; if (!r) return;
+    if (e.target.closest('[data-ropen]')) { r.open = !r.open; renderRegister(); } else if (pickPlace(e, r)) renderRegister();
+  });
+  $('#dlgReg').addEventListener('input', e => {
+    if (e.target.id === 'fixJa' && FIX) { FIX.ja = e.target.value; return; }
+    const el = e.target.closest('[data-ri]'), r = REG && el && REG.rows[+el.dataset.ri];
+    if (r && e.target.matches('[data-rj]')) { r.ja = e.target.value; r.jaTouched = true; }
+  });
+  $('#dlgReg').addEventListener('change', e => {
+    const el = e.target.closest('[data-ri]'), r = REG && el && REG.rows[+el.dataset.ri];
+    if (e.target.matches('[data-rs]')) { const x = FIX || r; if (x) { x.sub = e.target.value; x.touched = true; if (!FIX) renderRegister(); } return; }
+    if (r && e.target.matches('[data-ron]')) { r.on = e.target.checked; renderRegister(); }
+  });
+  $('#dlgReg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'fixJa' && !e.isComposing) { e.preventDefault(); doFix(false); } });
+  $$('[data-unknown]').forEach(b => b.addEventListener('click', () => openRegister(unknownTags())));
 
   // ── タグの操作ダイアログ ──
   let tagCtx = null;
@@ -728,22 +858,27 @@
     const lora = P.isLora(it), grp = P.isGroup(it), fresh = !type;
     $('#tagWBox').hidden = fresh; $('#tagOps').hidden = fresh; $('#tagAdd').hidden = !fresh;
     $('#tagJa').textContent = lora ? P.loraName(t) : grp ? '🎲 ' + groupLabel(t) : P.jaLabel(t) || t;
-    $('#tagEn').textContent = lora ? 'LoRA' : grp ? 'ランダム枠（生成ごとに1つを選ぶ）' : t;
-    $('#tagFlip').hidden = lora; $('#tagMine').hidden = lora || grp; $('#tagHide').hidden = lora || grp;
+    $('#tagEn').textContent = lora ? 'LoRA' : grp ? 'ランダム枠（1枚ごとに1つを選ぶ）' : t;
+    $('#tagFlip').hidden = lora;
+    const info = lora || grp ? null : P.lookup(t), un = !info && !lora && !grp, gone = !!info && P.isHidden(t);
+    $('#tagWhere').hidden = lora || grp;
+    $('#tagWhere').innerHTML = un ? '<b>辞書に無いタグです。</b>登録しなくても生成には使えます。'
+      : info ? `${esc(placeText({ cat: info.cat, sub: info.cat === 'character' ? info.series : info.sub, group: info.group }))}${info.own ? '　<b>自分で足したタグ</b>' : info.edited ? '　<b>直したタグ</b>' : ''}` : '';
+    $('#tagReg').hidden = !un; $('#tagEdit').hidden = !info;
+    $('#tagDel').textContent = gone ? '一覧に戻す' : '消す'; $('#tagDel').classList.toggle('danger', !gone);
+    $('#tagDelNote').hidden = !info;
+    $('#tagDelNote').textContent = !info ? '' : gone ? '消したタグです。一覧には出ません。' : info.own ? '消すと辞書から削除されます。' : '消すと一覧に出なくなります。検索から戻せます。';
     $('#tagGroup').hidden = lora || fresh;
     $('#tagFav').hidden = lora || grp;
     $('#tagArtist').hidden = lora || grp;
     $('#tagArtist').textContent = P.isArtist(t) ? '作家タグとして扱うのをやめる' : '作家（絵師）タグとして扱う';
     $('#tagFav').textContent = S.lib.favs.includes(t) ? '★ お気に入りから外す' : '☆ お気に入りに入れる';
-    $('#tagGroup').textContent = grp ? 'ランダム枠の候補を編集' : 'ランダム枠にする（生成ごとに候補から1つを選ぶ）';
+    $('#tagGroup').textContent = grp ? 'ランダム枠の候補を編集' : 'ランダム枠にする（1枚ごとに候補から1つを選ぶ）';
     const disp = fresh ? [] : P.ordered(S[type], S.opt.sort), di = disp.findIndex(x => x.t === t);
     $('#tagMove').hidden = disp.length < 2;
     $('#tagMove [data-mv="-1"]').disabled = di <= 0; $('#tagMove [data-mv="1"]').disabled = di >= disp.length - 1;
-    $('#tagHide').textContent = P.isHidden(t) ? '一覧に戻す（消したタグ）' : 'このタグを一覧から消す';
     $('#tagFlip').textContent = type === 'pos' ? 'ネガティブへ移す' : 'ポジティブへ移す';
     $('#tagFlip').className = 'btn ' + (type === 'pos' ? 'neg' : 'pos');
-    const mine = Object.values(S.lib.mytags).some(l => l.some(x => x[0] === t));
-    $('#tagMine').textContent = mine ? 'マイタグの設定を変える' : 'カテゴリ・日本語名を設定してマイタグに登録';
     $('#tagPre').innerHTML = WPRESETS.map(w => `<button data-w="${w}">${P.fmtW(w)}</button>`).join('');
     syncTagW(it.w);
     $('#dlgTag').showModal();
@@ -786,7 +921,8 @@
     $('#tagArtist').textContent = on ? '作家タグとして扱うのをやめる' : '作家（絵師）タグとして扱う';
     toast(on ? '作家タグにしました（書き方は設定で変えられます）' : '作家タグとして扱うのをやめました');
   });
-  $('#tagMine').addEventListener('click', () => { const t = tagCtx.t; $('#dlgTag').close(); registerMyTag(t); });
+  $('#tagFix').addEventListener('click', () => { const t = tagCtx.t; $('#dlgTag').close(); openFix(t); });
+  $('#tagReg').addEventListener('click', () => { const t = tagCtx.t; $('#dlgTag').close(); openRegister([t]); });
   $('#tagMove').addEventListener('click', e => {
     const b = e.target.closest('[data-mv]'); if (!b || !tagCtx) return;
     moveBy(tagCtx.type, tagCtx.t, +b.dataset.mv);
@@ -819,7 +955,7 @@
     else { res = opts.length ? P.similar(opts[0], S.prefs.adult, 24) : []; title = '同じ種類のタグ'; }
     res = res.filter(r => !have.has(P.norm(r.t)));
     let h = res.length ? group(title, res.map(r => tagBtn(r.t, r.ja)).join('')) : '';
-    if (q.trim() && !hasJa(q) && !res.some(r => P.norm(r.t) === P.norm(q))) h += group('辞書にないタグ', tagBtn(q.trim(), '', { raw: true, note: 'このまま使う' }));
+    if (q.trim() && !hasJa(q) && !res.some(r => P.norm(r.t) === P.norm(q))) h += group('辞書に無いタグ', tagBtn(q.trim(), '', { raw: true, note: 'このまま使う' }));
     $('#gFind').innerHTML = h || '<p class="empty">タグを検索して候補を追加してください。</p>';
   }
   function openGroup(type, t) {
@@ -829,7 +965,7 @@
       it.t = g; t = g; renderPrompt();
     }
     grpCtx = { type, t };
-    openPick('ランダム枠', `<p class="note">生成するたびに、この中から1つを選んで使います（1枚ごとに選び直します）。髪の色や服を少しずつ変えて試すときに便利です。</p>
+    openPick('ランダム枠', `<p class="note">画像1枚ごとに、この中から1つを選んで使います。髪の色や服を少しずつ変えて試すときに便利です。</p>
       <div class="field"><div class="lab">候補</div><div class="hidtags" id="gOpts"></div></div>
       <div class="field"><label for="gQ">候補を追加</label><input class="input" id="gQ" type="search" placeholder="タグを検索（日本語・英語）" autocomplete="off"></div>
       <div id="gFind" class="gfind"></div>
@@ -844,9 +980,9 @@
     $('#gQ').addEventListener('input', renderGroupFind);
     renderGroupOpts();
   }
-  $('#tagHide').addEventListener('click', () => {
+  $('#tagDel').addEventListener('click', () => {
     const t = tagCtx.t; $('#dlgTag').close();
-    if (P.isHidden(t)) { restoreTag(t); toast('一覧に戻しました'); } else hideTag(t);
+    if (P.isHidden(t)) { restoreTag(t); toast('一覧に戻しました'); } else deleteTag(t);
   });
 
   // ── コピー ──
@@ -970,7 +1106,7 @@
     const note = `<div class="ipa-note" data-ipanote>${ipaNoteHtml()}</div>`;
     if (dock) return `<div class="i2i style mini">${img}<span class="lab">画風 <b data-stylev>${P.fmtW(t.weight)}</b></span>${range}<button class="btn sm" data-act="styleOff" title="画風の参照をやめる">✕</button></div>${note}`;
     return `<div class="i2i style">${img}<div class="i2i-b"><div class="lab">この絵の画風で描く<button class="btn sm" data-act="styleOff">やめる</button></div>
-      ${range}<div class="scale"><span>ほんのり</span><b data-stylev>${P.fmtW(t.weight)}</b><span>強く</span></div></div></div>${note}`;
+      ${range}<div class="scale"><span>弱い</span><b data-stylev>${P.fmtW(t.weight)}</b><span>強い</span></div></div></div>${note}`;
   }
   const fmtMb = mb => mb >= 1000 ? (mb / 1000).toFixed(1) + 'GB' : mb + 'MB';
   function ipaNoteHtml() {
@@ -986,7 +1122,7 @@
     if (s.restart_needed) return `<p class="note">IP-Adapter を入れました。<b>Forge を再起動</b>すると使えるようになります。</p><div class="row"><button class="btn sm" data-act="ipaCheck">もう一度確かめる</button></div>`;
     const err = d.error ? `<p class="note ng">${esc(d.error)}</p>` : '';
     if (s.can_install) {
-      return err + `<p class="note">画風を写すには、Forge に IP-Adapter を入れます（最初の1回だけ・ホストPCにダウンロード）。</p><div class="ipa-pick">`
+      return err + `<p class="note">画風を参照するには、Forge に IP-Adapter を入れます。ホストPCへのダウンロードは最初の1回だけです。</p><div class="ipa-pick">`
         + s.presets.map((p, i) => `<button class="btn sm ${i === 0 ? 'primary' : ''}" data-ipa="${esc(p.id)}">${esc(p.label)}${p.download_mb ? `・約 ${fmtMb(p.download_mb)}` : ''}</button>`).join('') + '</div>';
     }
     return err + `<p class="note ng">${esc(s.reason || 'IP-Adapter を使えません')}。${s.controlnet ? 'README の「画風の参照」の手順で入れてください。' : ''}</p>`;
@@ -1056,7 +1192,7 @@
       <div class="field"><label>描き直しのステップ数（0 で同じ）</label><input class="input num" type="number" min="0" max="150" data-g="hrSteps" value="${g.hrSteps}"></div>
       <div class="field wide sub-h"><label class="ck"><input type="checkbox" data-gck="ad" ${g.ad ? 'checked' : ''}>顔・手の補正（ADetailer）</label></div>
       <div class="field wide">${adModelsHtml()}</div>
-      <div class="field wide prof-note"><p class="note">ステップ数・CFG・サンプラーなどは、モデルごとに覚えて切り替えます（${esc(familyRec(g.model).label)} 系）。</p><button class="btn sm" data-act="recReset">おすすめに戻す</button></div>
+      <div class="field wide prof-note"><p class="note">ステップ数・CFG・サンプラーなどは、モデルごとに保存して切り替えます（${esc(familyRec(g.model).label)} 系）。</p><button class="btn sm" data-act="recReset">おすすめに戻す</button></div>
     </div>`;
   }
   function defaultUpscaler() {
@@ -1321,7 +1457,7 @@
       toast(`端末の予約を送れませんでした（残り ${S.pending.length} 件）：${e.message}`, 4000);
     }
     flushing = false;
-    if (sent) { toast(`端末に置いていた予約 ${sent} 件を送りました`, 3000); poll(); }
+    if (sent) { toast(`この端末に残っていた予約 ${sent} 件を送りました`, 3000); poll(); }
     renderQueue();
   }
 
@@ -1459,7 +1595,7 @@
   function galGridHtml(sel) {
     return S.gal.length
       ? S.gal.map((r, i) => `<button data-gi="${i}" class="${sel && sel.has(r.id) ? 'sel' : ''}" aria-label="画像 ${i + 1} を${sel ? '選ぶ' : '開く'}"><img src="${esc(Api.imageUrl(r.file, true))}" alt="" ${i < 24 ? '' : 'loading="lazy" '}decoding="async">${r.fav ? '<span class="star" aria-label="お気に入り">★</span>' : ''}${sel ? '<span class="selmark"></span>' : ''}</button>`).join('')
-      : `<p class="empty">${S.galFav ? 'お気に入りの画像はまだありません。画像を開いて「☆ お気に入り」を押すと、ここに集まります。' : 'まだ画像がありません。「生成」から作ってみてください。'}</p>`;
+      : `<p class="empty">${S.galFav ? 'お気に入りの画像はまだありません。画像を開いて「☆ お気に入り」を押すと、ここに並びます。' : 'まだ画像がありません。生成した画像がここに並びます。'}</p>`;
   }
   function renderGalleryBar(sel) {
     $('#galMore').hidden = S.gal.length >= S.galTotal;
@@ -1636,7 +1772,7 @@
     const base = e.base || (kind === 'm' ? modelFamily(name) : '');
     return `<div class="pk ${on ? 'on' : ''} ${dim ? 'dim' : ''}"><button class="pk-main" ${attr}="${esc(name)}">${thumbHtml(e, label)}<span class="pk-b">`
       + `<span class="pk-n">${esc(label)}</span><span class="pk-l">${base ? `<span class="badge">${esc(base)}</span>` : ''}${esc(lineOf(kind, name))}</span>${state ? `<span class="pk-s">${state}</span>` : ''}</span></button>`
-      + `<button class="icon-btn pk-ed" data-note="${esc(noteKey(kind, name))}" data-auto="${esc(kind === 'm' ? autoModelLine(name, e) : autoLoraLine(name, e))}" title="一言を書き換える" aria-label="一言を書き換える">✎</button></div>`;
+      + `<button class="icon-btn pk-ed" data-note="${esc(noteKey(kind, name))}" data-auto="${esc(kind === 'm' ? autoModelLine(name, e) : autoLoraLine(name, e))}" title="説明を書き換える" aria-label="説明を書き換える">✎</button></div>`;
   }
   function openModel() {
     const models = (S.info && S.info.models) || [];
@@ -1669,7 +1805,7 @@
     $('#loraItems').innerHTML = list.length
       ? list.map(([l, fit]) => pickHtml('l', l.name, {
         on: active.has(l.name), dim: !fit, attr: 'data-lora',
-        state: active.has(l.name) ? `追加済み ${P.fmtW(active.get(l.name))}・押すと外す` : fit ? '' : '今のモデルには合わないかも',
+        state: active.has(l.name) ? `追加済み ${P.fmtW(active.get(l.name))}・押すと外す` : fit ? '' : '今のモデルに合わない可能性あり',
       })).join('')
       : '<p class="empty">LoRA が見つかりません。</p>';
   }
@@ -1679,7 +1815,7 @@
     const pk = b.closest('.pk'), cur = S.lib.notes[b.dataset.note] || b.dataset.auto || '';
     if (pk.querySelector('.pk-in')) return;
     const inp = document.createElement('input');
-    Object.assign(inp, { className: 'input pk-in', value: cur, placeholder: '特徴をひとこと（空で自動に戻す）', maxLength: 40 });
+    Object.assign(inp, { className: 'input pk-in', value: cur, placeholder: '特徴を短く書く（空にすると自動の説明に戻る）', maxLength: 40 });
     inp.dataset.notein = b.dataset.note; inp.dataset.auto = b.dataset.auto || '';
     pk.append(inp); inp.focus(); inp.select();
   });
@@ -1697,16 +1833,6 @@
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.value = S.lib.notes[e.target.dataset.notein] || e.target.dataset.auto; saveNote(e.target); }
   });
   document.addEventListener('focusout', e => { if (e.target.matches('.pk-in')) saveNote(e.target); });
-
-  // ── 読み込み・まとめて登録 ──
-  function renderImportNew(tags) {
-    if (!tags.length) { $('#impNew').innerHTML = ''; return; }
-    const catOpts = visibleCats().map(c => `<option value="${esc(c.id)}" ${c.id === 'other' ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-    $('#impNew').innerHTML = `<section><h3>辞書にないタグ（${tags.length} 個）</h3>
-      <p class="note">チェックしたタグをマイタグに登録します。日本語名は空でもかまいません。</p>
-      <div class="newtags">${tags.map(t => `<label class="newtag" data-nt="${esc(t)}"><input type="checkbox" checked><code title="${esc(t)}">${esc(t)}</code><input class="input" placeholder="日本語名"><select class="input">${catOpts}</select></label>`).join('')}</div>
-      <div class="row"><button class="btn primary" id="impReg">まとめて登録</button></div></section>`;
-  }
 
   // ── 画像から作る（生成情報の読み取り・タグの推定・Civitai で LoRA を探す） ──
   const IM = { src: null, busy: false, meta: null, tags: null, tagsError: '', tagger: null, sel: new Set(), civ: null, queries: [], onlyBase: true };
@@ -1737,7 +1863,7 @@
     clearTimeout(imPoll);
     Object.assign(IM, { src: null, busy: false, meta: null, tags: null, tagsError: '', tagger: null, sel: new Set(), civ: null, queries: [] });
     $('#imPrev').hidden = true; $('#imFile').value = '';
-    $('#imNote').textContent = '画像を選ぶと、プロンプトを読み取り、似た絵を出せる LoRA を Civitai で探します。';
+    $('#imNote').textContent = '画像を選ぶと、プロンプトを読み取ります。Civitai で LoRA も探せます。';
     renderImage();
     if (!$('#dlgImage').open) $('#dlgImage').showModal();
     if (src) inspectImage(src);
@@ -1800,7 +1926,7 @@
     }
     // 画風を写す（IP-Adapter）
     h += `<section><h3>この絵の画風で描く</h3>
-      <p class="note">絵柄・色づかい・塗りを、これから生成する絵に写します（IP-Adapter）。描く内容はタグで決めます。</p>
+      <p class="note">絵柄・色づかい・塗りを、これから生成する絵に反映します（IP-Adapter）。描く内容はタグで決めます。</p>
       <div class="row"><button class="btn" data-im="style">画風の参照に使う</button></div></section>`;
     // 2. 推定したタグ
     const t = IM.tagger || {};
@@ -1824,7 +1950,7 @@
     // 3. Civitai
     const fam = modelFamily(S.gen.model);
     h += `<section><h3>Civitai で LoRA を探す</h3>
-      <p class="note">画像に写っているキャラクターや、画像に書かれた LoRA から探します。似た絵柄そのものを探す仕組みは Civitai に無いため、名前で探します。</p>
+      <p class="note">画像に写っているキャラクターや、画像に書かれた LoRA の名前で探します。Civitai には似た絵柄そのものを探す仕組みがありません。</p>
       <div class="qchips">${IM.queries.map(q => `<span class="hidtag"><span>${esc(q)}</span><button class="btn sm" data-qdel="${esc(q)}">✕</button></span>`).join('')}</div>
       <form class="row" id="civForm"><input class="input" id="civQ" placeholder="キャラクター名・作品名・画風など（英語）" autocomplete="off"><button class="btn" type="submit">追加して探す</button></form>
       <label class="ck"><input type="checkbox" id="civBase" ${IM.onlyBase ? 'checked' : ''}>今のモデル（${esc(fam)}）向けだけ表示</label>`;
@@ -2027,7 +2153,7 @@
   }
   function renderDictInfo() {
     $('#dictInfo').textContent = P.dictState === 'ready' ? `タグ辞書：${P.dictSize.toLocaleString()} 語（Danbooru のタグ。日本語名は翻訳したものです）`
-      : P.dictState === 'error' ? 'タグ辞書を読み込めませんでした。手選びのタグとマイタグは使えます。' : 'タグ辞書を読み込んでいます…';
+      : P.dictState === 'error' ? 'タグ辞書を読み込めませんでした。用意してあるタグと、自分で足したタグは使えます。' : 'タグ辞書を読み込んでいます…';
   }
   function setPref(k, v) {
     S.prefs[k] = v; save('prefs', S.prefs);
@@ -2087,8 +2213,6 @@
     if (e.target.closest('[data-ssave]')) { saveStyleSet(); return; }
     const dq = e.target.closest('[data-dan]');
     if (dq) { searchDanbooru(dq.dataset.dan); return; }
-    const uq = e.target.closest('[data-unhide-q]');
-    if (uq) { restoreTag(uq.dataset.unhideQ); toast('一覧に戻しました'); return; }
     const m = e.target.closest('[data-more]');
     if (m) {
       const k = m.dataset.more, page = k.includes(':') ? SUB_PAGE : DICT_PAGE;
@@ -2103,12 +2227,13 @@
     if (e.target.closest('[data-sback]')) { S.series = null; renderHint(); renderPalette(); pal.scrollTop = 0; return; }
     const si = e.target.closest('.sitem');
     if (si) {
-      if (S.edit) { if (si.dataset.en) hideTag(si.dataset.en); return; }
+      if (S.edit) { if (si.dataset.en) deleteTag(si.dataset.en); return; }
       S.series = si.dataset.series; renderHint(); renderPalette(); pal.scrollTop = 0; return;
     }
     const b = e.target.closest('.tag'); if (!b) return;
-    if (S.edit) { if (S.cat === 'fav' && !S.q.trim()) toggleTagFav(b.dataset.en); else if (!b.classList.contains('raw')) hideTag(b.dataset.en); return; }
     if (Date.now() - lpFired < 600) return;
+    if (b.classList.contains('gone')) { restoreTag(b.dataset.en); toast('一覧に戻しました'); return; }
+    if (S.edit) { if (S.cat === 'fav' && !S.q.trim()) toggleTagFav(b.dataset.en); else if (P.lookup(b.dataset.en)) deleteTag(b.dataset.en); return; }
     tagPicked(b, null);
   });
   pal.addEventListener('contextmenu', e => {
@@ -2120,14 +2245,13 @@
   // 一覧のタグの詳しい画面。選んでいるタグなら選んだタグと同じ画面、まだなら「入れる」ボタン付き
   function openPalTag(b) {
     const en = b.dataset.en;
-    if (b.dataset.ja && !P.lookup(en)) P.indexTag(en, b.dataset.ja, null, false);
     const type = S.pos.some(x => x.t === en) ? 'pos' : S.neg.some(x => x.t === en) ? 'neg' : null;
     openTag(type, en, b);
   }
   function tagPicked(b, type) {
     const en = b.dataset.en;
-    adoptDan(b);
-    if (b.dataset.ja && !P.lookup(en)) P.indexTag(en, b.dataset.ja, null, false);
+    // Danbooru で見つけたタグは、登録してから入れる
+    if (b.classList.contains('dan') && !P.lookup(en) && !S.pos.concat(S.neg).some(x => x.t === en)) { openRegister([en], type || 'pos'); return; }
     if (!type) {
       if (S.pos.some(x => x.t === en)) type = 'pos';
       else if (S.neg.some(x => x.t === en)) type = 'neg';
@@ -2198,10 +2322,8 @@
   $('#negsets').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-negset]')) e.target.click(); });
 
   // 読み込み
-  const unknownTags = () => S.pos.concat(S.neg).filter(i => !P.isLora(i) && !P.isGroup(i) && !P.lookup(i.t)).map(i => i.t);
   function openImport() {
     $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg();
-    renderImportNew(unknownTags());  // 今のプロンプトの辞書にないタグは、開いた時点で登録できるようにする
     $('#dlgImport').showModal();
   }
   // 貼り付け1回で反映：クリップボードのプロンプトで置き換え、「元に戻す」を出す
@@ -2211,11 +2333,14 @@
     S.pos = P.parse(r.pos);
     if (r.neg !== null) S.neg = P.parse(r.neg);
     renderPrompt(); renderLoraItems();
-    const n = unknownTags().length;
-    const msg = `${S.pos.length} 個のタグを読み込みました` + (r.neg !== null ? '（ネガティブも）' : '')
-      + (n ? `。辞書にないタグ ${n} 個はそのまま使います` : '');
-    toast(msg, 4000, { label: '元に戻す', fn: undo });
+    toastLoaded(S.pos.length + (r.neg !== null ? S.neg.length : 0));
     return true;
+  }
+  // 読み込んだあとのお知らせ。辞書に無いタグがあれば、そこから登録できる
+  function toastLoaded(all) {
+    const n = unknownTags().length;
+    if (n) toast(`${all} 個を読み込みました。辞書に無いタグが ${n} 個あります`, 8000, { label: '登録', fn: () => openRegister(unknownTags()) });
+    else toast(`${all} 個を読み込みました`, 5000, { label: '元に戻す', fn: undo });
   }
   async function quickPaste() {
     let txt = '';
@@ -2260,24 +2385,8 @@
   $('#impApply').addEventListener('click', () => {
     S.pos = P.parse($('#impPos').value); S.neg = P.parse($('#impNeg').value);
     renderPrompt();
-    const unknown = unknownTags();
-    toast(`${S.pos.length + S.neg.length} 個のタグを読み込みました`);
-    if (unknown.length) renderImportNew(unknown); else $('#dlgImport').close();
+    $('#dlgImport').close(); toastLoaded(S.pos.length + S.neg.length);
   });
-  $('#impNew').addEventListener('click', e => {
-    if (!e.target.closest('#impReg')) return;
-    let n = 0;
-    $$('#impNew [data-nt]').forEach(row => {
-      if (!row.querySelector('input[type=checkbox]').checked) return;
-      const en = row.dataset.nt, ja = row.querySelector('input.input').value.trim() || en, cat = row.querySelector('select').value;
-      Object.keys(S.lib.mytags).forEach(k => { S.lib.mytags[k] = S.lib.mytags[k].filter(x => x[0] !== en); });
-      (S.lib.mytags[cat] = S.lib.mytags[cat] || []).push([en, ja]);
-      P.indexTag(en, ja, cat, true); n++;
-    });
-    if (n) { libChanged(); renderPalette(); renderPrompt(); toast(`${n} 個をマイタグに登録しました`); }
-    $('#dlgImport').close();
-  });
-
   // LoRA
   $('#loraRefresh').addEventListener('click', () => openLora(true));
   $('#loraSearch').addEventListener('input', renderLoraItems);
@@ -2411,15 +2520,15 @@
   $('#customCats').addEventListener('click', e => {
     const d = e.target.closest('[data-ccdel]'); if (!d) return;
     const id = d.closest('[data-cc]').dataset.cc;
-    if (d.dataset.armed !== '1') { d.dataset.armed = '1'; d.textContent = 'もう一度押す'; return; }
+    if (d.dataset.armed !== '1') { d.dataset.armed = '1'; d.textContent = 'もう一度押すと削除'; return; }
     const moved = S.lib.mytags[id] || [];
-    if (moved.length) S.lib.mytags.other = (S.lib.mytags.other || []).concat(moved);
+    if (moved.length) S.lib.mytags.other = (S.lib.mytags.other || []).concat(moved.map(x => x.slice(0, 2)));
     delete S.lib.mytags[id];
     S.lib.cats = S.lib.cats.filter(x => x.id !== id);
     if (S.cat === id) S.cat = 'quality';
-    indexMyTags(); moved.forEach(([en, ja]) => P.indexTag(en, ja, 'other', true));
+    indexMyTags();
     libChanged(); renderCustomCats(); renderCats(); renderPalette();
-    toast(moved.length ? `削除しました（マイタグ ${moved.length} 個は「その他」へ移しました）` : '削除しました');
+    toast(moved.length ? `カテゴリを削除しました。中のタグ ${moved.length} 個は「その他」へ移しました` : '削除しました');
   });
 
   // Android の戻るボタン

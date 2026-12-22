@@ -45,7 +45,7 @@
       <div class="sheet-h"><b>プロンプト</b><button class="icon-btn" id="closeSheet" aria-label="閉じる">✕</button></div>
       <div class="presets" id="presets"></div>
       <div class="sec">
-        <div class="sec-h"><b class="p">ポジティブ</b><span class="tok" id="tokP"></span><span class="undo"><button class="link" data-undo title="元に戻す（Ctrl+Z）" aria-label="元に戻す">↶</button><button class="link" data-redo title="やり直す（Ctrl+Shift+Z）" aria-label="やり直す">↷</button></span><button class="wtog" data-wmode aria-pressed="false" title="選んだタグに − ＋ を出して、その場で強さを変える">± 強さ</button><button class="link" data-clear="pos">クリア</button></div>
+        <div class="sec-h"><b class="p">ポジティブ</b><span class="tok" id="tokP"></span><span class="undo"><button class="link" data-undo title="元に戻す（Ctrl+Z）" aria-label="元に戻す">↶</button><button class="link" data-redo title="やり直す（Ctrl+Shift+Z）" aria-label="やり直す">↷</button></span><button class="unk" data-unknown hidden></button><button class="wtog" data-wmode aria-pressed="false" title="選んだタグに − ＋ を出して、その場で強さを変える">± 強さ</button><button class="link" data-clear="pos">クリア</button></div>
         <div class="chips" id="chipsP"></div>
         <div class="warn" data-warn hidden></div>
       </div>
@@ -62,8 +62,8 @@
         <div class="out" id="outP"></div>
         <div class="out-h"><span>Negative</span><button class="btn sm neg" data-copy="neg">コピー</button></div>
         <div class="out" id="outN"></div>
-        <button class="link" id="btnImport" data-import>プロンプトを貼り付けて読み込む・まとめて登録</button>
-        <button class="link" data-image-open>画像からプロンプトを作る・LoRA を探す</button>
+        <button class="link" id="btnImport" data-import>プロンプトを貼り付けて読み込む</button>
+        <button class="link" data-image-open>画像からプロンプトを読み取る・LoRA を探す</button>
       </div>
     </section>
 
@@ -121,7 +121,7 @@
   <!-- 選んだタグ（スマホ） -->
   <div class="tray" id="tray">
     <div class="progress tray-prog" data-progress hidden><div class="bar"><i></i></div></div>
-    <button class="tray-h" id="trayOpen"><b id="trayCount"></b><span id="trayTok"></span><span class="prog-t tray-t" data-progtext></span><span class="grab">開く ▴</span></button>
+    <div class="tray-top"><button class="tray-h" id="trayOpen"><b id="trayCount"></b><span id="trayTok"></span><span class="prog-t tray-t" data-progtext></span><span class="grab">開く ▴</span></button><button class="unk" data-unknown hidden></button></div>
     <div class="mini" id="trayMini"></div>
     <div class="tray-a"><button class="btn" data-undo aria-label="元に戻す">↶</button><button class="btn" data-qpaste>貼り付け</button><button class="btn primary grow" data-generate>生成する</button></div>
   </div>
@@ -138,6 +138,8 @@
   <form method="dialog" class="dlg-h"><h2>タグ</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
   <div class="dlg-b">
     <div class="wt-name"><span id="tagJa"></span><small id="tagEn"></small></div>
+    <p class="note where" id="tagWhere"></p>
+    <button class="btn primary" id="tagReg">辞書に登録する</button>
     <div id="tagWBox">
       <div class="wt-big" id="tagW"></div>
       <input type="range" id="tagRange" min="0" max="2" step="0.05" aria-label="強さ">
@@ -149,9 +151,9 @@
     <div class="row2" id="tagMove"><button class="btn sm" data-mv="-1">← 前へ</button><button class="btn sm" data-mv="1">後ろへ →</button></div>
     <button class="btn" id="tagFav">☆ お気に入りに入れる</button>
     <button class="btn" id="tagArtist">作家（絵師）タグとして扱う</button>
-    <button class="link" id="tagGroup">ランダム枠にする（生成ごとに候補から1つを選ぶ）</button>
-    <button class="link" id="tagMine">カテゴリ・日本語名を設定してマイタグに登録</button>
-    <button class="link" id="tagHide">このタグを一覧から消す</button>
+    <button class="link" id="tagGroup">ランダム枠にする（1枚ごとに候補から1つを選ぶ）</button>
+    <div class="row2" id="tagEdit"><button class="btn" id="tagFix">直す</button><button class="btn danger" id="tagDel">消す</button></div>
+    <p class="note" id="tagDelNote"></p>
   </div>
 </dialog>
 
@@ -192,27 +194,27 @@
       <label class="ck big"><input type="checkbox" id="optBreak">カテゴリのまとまりごとに BREAK を入れる</label>
       <label class="field-l">作家（絵師）タグの書き方
         <select class="input" id="optArtist">
-          <option value="raw">そのまま（wlop）… Illustrious・NoobAI 系の多く</option>
+          <option value="raw">そのまま（wlop）：Illustrious・NoobAI 系の多く</option>
           <option value="artist">artist: を付ける（artist:wlop）</option>
-          <option value="by">by を付ける（by wlop）… SD1.5・SDXL 系の多く</option>
+          <option value="by">by を付ける（by wlop）：SD1.5・SDXL 系の多く</option>
         </select></label>
     </section>
     <section>
       <h3>自分のカテゴリ</h3>
-      <p class="note">追加したカテゴリは「その他」の手前に並び、プロンプトもその位置に出力されます。</p>
+      <p class="note">追加したカテゴリは「その他」の手前に並び、プロンプトにもその位置で出力されます。</p>
       <div id="customCats" class="ccats"></div>
       <form class="row" id="catAddForm"><input class="input" id="catAddName" placeholder="新しいカテゴリの名前" maxlength="16"><button class="btn" type="submit">追加</button></form>
     </section>
     <section>
       <h3>消したタグ</h3>
-      <p class="note">一覧と検索に出なくなったタグです。「戻す」で元に戻せます。</p>
+      <p class="note">一覧に出なくなったタグです。「戻す」を押すと一覧に戻ります。</p>
       <div id="hiddenTags" class="hidtags"></div>
     </section>
     <section>
       <h3>タグ辞書</h3>
       <p class="note" id="dictInfo"></p>
       <div class="row"><button class="btn sm" id="dictUpdate">最新の辞書を取り込む</button><span class="test-msg" id="dictMsg"></span></div>
-      <p class="note">辞書だけが新しくなったときは、アプリを入れ替えなくてもここから取り込めます（ホストPCが GitHub から取得し、スマホにも配ります）。</p>
+      <p class="note">辞書だけが新しくなったときは、アプリを入れ替えなくてもここから取り込めます。ホストPCが GitHub から取得し、スマホにも送ります。</p>
     </section>
   </div>
 </dialog>
@@ -230,7 +232,7 @@
   </div>
 </dialog>
 
-<!-- 読み込み・まとめて登録 -->
+<!-- 読み込み -->
 <dialog id="dlgImport" class="dlg">
   <form method="dialog" class="dlg-h"><h2>プロンプトを読み込む</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
   <div class="dlg-b">
@@ -239,18 +241,24 @@
     <div class="field"><label for="impPos">ポジティブ</label><textarea id="impPos" class="input" rows="4"></textarea></div>
     <div class="field"><label for="impNeg">ネガティブ</label><textarea id="impNeg" class="input" rows="3"></textarea></div>
     <div class="row"><button class="btn primary" id="impApply">読み込む（今の内容を置き換え）</button></div>
-    <div id="impNew"></div>
   </div>
+</dialog>
+
+<!-- タグの登録・直す -->
+<dialog id="dlgReg" class="dlg reg-dlg sheet-dlg">
+  <form method="dialog" class="dlg-h"><h2 id="regTitle"></h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <div class="dlg-b" id="regBody"></div>
+  <div class="reg-f" id="regFoot"></div>
 </dialog>
 
 <!-- 画像から作る -->
 <dialog id="dlgImage" class="dlg wide">
-  <form method="dialog" class="dlg-h"><h2>画像から作る</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
+  <form method="dialog" class="dlg-h"><h2>画像から読み取る</h2><button class="icon-btn" aria-label="閉じる">✕</button></form>
   <div class="dlg-b">
     <div class="im-pick">
       <img id="imPrev" alt="選んだ画像" hidden>
       <div class="im-pick-b">
-        <p class="note" id="imNote">画像を選ぶと、プロンプトを読み取り、似た絵を出せる LoRA を Civitai で探します。</p>
+        <p class="note" id="imNote">画像を選ぶと、プロンプトを読み取ります。Civitai で LoRA も探せます。</p>
         <label class="btn primary" for="imFile">画像を選ぶ</label>
         <input type="file" id="imFile" accept="image/*" hidden>
       </div>
@@ -299,6 +307,7 @@
 <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastMsg"></span><button class="toast-act" id="toastAct" hidden></button></div>
 
 <script src="js/tags.js"></script>
+<script src="js/tagrules.js"></script>
 <script src="js/prompt.js"></script>
 <script src="js/api.js"></script>
 <script src="js/app.js"></script>

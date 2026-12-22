@@ -16,15 +16,13 @@
 
   const norm = s => String(s).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 
-  // 手選び・マイタグの索引（英語タグ → 情報）
+  // 手選びのタグの索引（英語タグ → 情報）
   const INDEX = new Map();
   const LOWER = new Map();
-  function indexTag(en, ja, cat, mine, adult) {
-    const prev = INDEX.get(en) || {};
-    INDEX.set(en, { ja: ja || prev.ja || en, cat: cat || prev.cat, mine: !!mine, adult: !!(adult || prev.adult || (CAT[cat] && CAT[cat].adult)) });
+  DATA.categories.forEach(c => c.groups.forEach(g => g.tags.forEach(([en, ja, x]) => {
+    INDEX.set(en, { ja: ja || en, cat: c.id, adult: !!(x || c.adult) });
     LOWER.set(norm(en), en);
-  }
-  DATA.categories.forEach(c => c.groups.forEach(g => g.tags.forEach(([en, ja, x]) => indexTag(en, ja, c.id, false, x))));
+  })));
   // 手選びのタグのグループ（髪色・目の色など）。ランダム枠の候補に使う
   const GROUP_OF = new Map();
   DATA.categories.forEach(c => c.groups.forEach(g => g.tags.forEach(([en]) => { if (!GROUP_OF.has(norm(en))) GROUP_OF.set(norm(en), g); })));
@@ -55,30 +53,113 @@
     return dictPromise;
   }
 
-  function lookup(t) {
-    const k = norm(t);
-    const en = INDEX.has(t) ? t : LOWER.get(k);
-    const d = DICT.get(k);
+  // ── 利用者が足したタグと、名前や分類を直したタグ ──
+  // ライブラリの mytags は { カテゴリID: [[英語, 日本語名, 小分け, 作品の日本語名], ...] }。
+  // 小分けは、キャラクターだけ作品のタグを入れる。空なら元の場所（足したタグは英語の語から決める）
+  const MINE = new Map();
+  function setMine(mytags) {
+    MINE.clear();
+    Object.entries(mytags || {}).forEach(([cat, list]) => (list || []).forEach(([en, ja, sub, sja]) => {
+      MINE.set(norm(en), { t: en, key: norm(en), ja: ja && ja !== en ? ja : '', cat: CAT[cat] ? cat : 'other', sub: sub || '', sja: sja || '' });
+    }));
+  }
+  // 手選びか辞書にある、元の情報。無ければ null
+  function base(t) {
+    const k = norm(t), en = INDEX.has(t) ? t : LOWER.get(k), d = DICT.get(k);
     if (en) {
-      const i = INDEX.get(en);
-      return { ja: i.ja !== en ? i.ja : (d && d.ja) || i.ja, cat: i.cat, mine: i.mine, adult: i.adult || !!(d && d.adult), count: d ? d.count : 0, curated: true };
+      const i = INDEX.get(en), g = GROUP_OF.get(k);
+      return { t: en, ja: i.ja !== en ? i.ja : (d && d.ja) || en, cat: i.cat, sub: '', group: g ? g.name : '', series: '', adult: i.adult || !!(d && d.adult), count: d ? d.count : 0, curated: true };
     }
-    if (d) return { ja: d.ja || d.t, cat: d.cat, adult: d.adult, count: d.count, curated: false };
+    if (d) return { t: d.t, ja: d.ja || d.t, cat: d.cat, sub: d.cat === 'character' ? '' : d.sub, group: '', series: d.series, adult: d.adult, count: d.count, curated: false };
     return null;
+  }
+  const isOwn = t => MINE.has(norm(t)) && !base(t);
+  const isEdited = t => MINE.has(norm(t)) && !!base(t);
+
+  // タグの今の情報。place が真なら、手選びのグループや作品の中など元の場所に置いたまま
+  function lookup(t) {
+    const m = MINE.get(norm(t)), b = base(t);
+    if (!m) return b && Object.assign(b, { place: true });
+    const place = !!b && m.cat === b.cat && !m.sub;
+    const o = { t: m.t, ja: m.ja || (b ? b.ja : m.t), cat: m.cat, count: b ? b.count : 0, adult: !!(b && b.adult) || !!(CAT[m.cat] && CAT[m.cat].adult),
+      own: !b, edited: !!b, place, curated: place && b.curated, group: place ? b.group : '', series: '', sub: '' };
+    if (m.cat === 'character') o.series = m.sub ? norm(m.sub) : (b && b.series) || qualifier(m.key);
+    else if (place) { o.sub = b.sub; o.series = b.series; }
+    else o.sub = m.sub || subOf(m.key, m.cat);
+    return o;
   }
   function canonical(t) {
     const k = norm(t);
     if (INDEX.has(t)) return t;
     if (LOWER.has(k)) return LOWER.get(k);
     if (DICT.has(k)) return DICT.get(k).t;
+    if (MINE.has(k)) return MINE.get(k).t;
     return t;
   }
   function jaLabel(t) { const i = lookup(t); return i && i.ja && i.ja !== t ? i.ja : ''; }
 
-  // カテゴリの辞書タグ（手選びに無いもの）を件数順に
+  // ── 辞書に無いタグの置き場所の見当 ──
+  const RULES = window.TAG_RULES || { suffix: [], subs: {}, default: {} };
+  const SUB_RE = {}, SUF_RE = RULES.suffix.map(([p, c]) => [new RegExp(p), c]);
+  Object.entries(RULES.subs).forEach(([c, v]) => { SUB_RE[c] = v.map(([n, p]) => [n, new RegExp(p)]); });
+  function subOf(t, cat) {
+    const v = SUB_RE[cat]; if (!v) return '';
+    const hit = v.find(([, re]) => re.test(norm(t)));
+    return hit ? hit[0] : RULES.default[cat] || '';
+  }
+  // 名前の括弧書きが知っている作品なら、その作品
+  function qualifier(t) {
+    const m = norm(t).match(/\(([^()]+)\)$/);
+    return m && isSeries(m[1]) ? norm(m[1]) : '';
+  }
+  function isSeries(t) { const i = lookup(t); return !!i && i.cat === 'series'; }
+  // 終わりの語が同じ辞書のタグに倣う（tiered skirt → 〜 skirt の多くと同じ 服装・ボトムス）
+  function guess(t) {
+    const k = norm(t);
+    if (isArtist(k)) return { cat: 'style', sub: '作家' };
+    const s = qualifier(k); if (s) return { cat: 'character', sub: s };
+    if (/^holding /.test(k)) return { cat: 'action', sub: '持つ' };
+    if (/\blighting$|\blight$/.test(k)) return { cat: 'lighting', sub: '' };
+    const words = k.replace(/\s*\([^()]*\)$/, '').split(' ');
+    const vote = (need, test) => {
+      const by = new Map();
+      DICT.forEach(e => {
+        if (e.key === k || e.cat === 'character' || e.cat === 'series') return;
+        const w = test(e.key); if (!w) return;
+        const c = lookup(e.t).cat;
+        by.set(c, (by.get(c) || 0) + w);
+      });
+      const top = Array.from(by).sort((a, b) => b[1] - a[1])[0];
+      return top && top[1] >= need ? { cat: top[0], sub: subOf(k, top[0]) } : null;
+    };
+    for (let n = Math.min(3, words.length); n > 0; n--) {
+      const tail = words.slice(-n).join(' '), g = vote(2, x => (x === tail ? 3 : x.endsWith(' ' + tail) ? 1 : 0));
+      if (g) return g;
+    }
+    const u = k.replace(/ /g, '_'), hit = SUF_RE.find(([re]) => re.test(u));
+    if (hit) return { cat: hit[1], sub: subOf(k, hit[1]) };
+    const last = words[words.length - 1];
+    return (words.length > 1 && vote(2, x => (x === words[0] ? 3 : x.startsWith(words[0] + ' ') ? 1 : 0)))
+      || vote(1, x => (x.endsWith(' ' + last) ? 1 : 0)) || { cat: 'other', sub: subOf(k, 'other') };
+  }
+
+  // カテゴリの中に出すタグ（手選びのグループに出すものと、作品の中に出す衣装を除く）。足したタグを先頭に
   function dictForCat(cat, adultOk) {
-    // 作品の衣装（服装で作品が付いているもの）は、作品の中に出す
-    return (BYCAT[cat] || []).filter(e => !LOWER.has(e.key) && !HIDDEN.has(e.key) && (adultOk || !e.adult) && !(e.series && cat !== 'character'));
+    const ok = (key, i) => !HIDDEN.has(key) && (adultOk || !i.adult);
+    const own = [], moved = [], out = [];
+    MINE.forEach((m, key) => {
+      const i = lookup(m.t);
+      if (i.cat !== cat || i.place || !ok(key, i)) return;
+      (i.own ? own : moved).push({ t: m.t, key, ja: i.ja, sub: i.sub, count: i.count, own: i.own });
+    });
+    (BYCAT[cat] || []).forEach(e => {
+      if (LOWER.has(e.key) || HIDDEN.has(e.key) || (!adultOk && e.adult) || (e.series && cat !== 'character')) return;
+      if (!MINE.has(e.key)) { out.push(e); return; }
+      const i = lookup(e.t);
+      if (i.place) out.push(Object.assign({}, e, { ja: i.ja }));
+    });
+    if (moved.length) { out.push(...moved); out.sort((a, b) => b.count - a.count); }
+    return { own, list: out };
   }
 
   // 利用者が一覧から消したタグ（小文字・空白区切りで持つ）
@@ -93,30 +174,41 @@
   function setHidden(list) { HIDDEN.clear(); (list || []).forEach(t => HIDDEN.add(norm(t))); }
   const isHidden = t => HIDDEN.has(norm(t));
 
-  // 作品ごとのキャラクター。作品が辞書に無い（または消した）キャラは「その他の作品」（key ''）へ
+  // 作品ごとのキャラクターと衣装。作品が辞書に無い（または消した）キャラは「その他の作品」（key ''）へ
   function seriesGroups(adultOk) {
-    const groups = new Map();
-    (BYCAT.series || []).forEach(e => { if (!HIDDEN.has(e.key) && (adultOk || !e.adult)) groups.set(e.key, { series: e, chars: [], costumes: [] }); });
-    const rest = { series: null, chars: [], costumes: [] };
-    (BYCAT.character || []).forEach(e => {
-      if (HIDDEN.has(e.key) || (!adultOk && e.adult)) return;
-      (groups.get(e.series) || rest).chars.push(e);
+    const groups = new Map(), rest = { series: null, chars: [], costumes: [] };
+    const skip = e => HIDDEN.has(e.key) || (!adultOk && e.adult);
+    const own = [];
+    MINE.forEach((m, key) => { const i = lookup(m.t); own.push(Object.assign({ key }, i, { t: m.t, sja: m.sja })); });
+    const addSeries = e => { if (!skip(e) && !groups.has(e.key)) groups.set(e.key, { series: e, chars: [], costumes: [] }); };
+    own.filter(e => e.cat === 'series' && !e.edited).forEach(addSeries);
+    // 登録したキャラの作品がまだ無ければ、作品の見出しも作る
+    own.filter(e => e.cat === 'character' && e.series && e.sja && !isSeries(e.series)).forEach(e => addSeries({ t: e.series, key: e.series, ja: e.sja, adult: false }));
+    own.filter(e => e.cat === 'series' && e.edited && !e.place).forEach(addSeries);
+    (BYCAT.series || []).forEach(e => {
+      const i = MINE.has(e.key) ? lookup(e.t) : e;
+      if (i.cat === 'series') addSeries(i === e ? e : Object.assign({}, e, { ja: i.ja }));
     });
+    const put = (e, series) => { if (!skip(e)) (groups.get(series) || rest).chars.push(e); };
+    own.filter(e => e.cat === 'character').forEach(e => put(e, e.series));
+    (BYCAT.character || []).forEach(e => { if (!MINE.has(e.key)) put(e, e.series); });
     (BYCAT.clothing || []).forEach(e => {
-      if (!e.series || HIDDEN.has(e.key) || LOWER.has(e.key) || (!adultOk && e.adult)) return;
+      if (!e.series || LOWER.has(e.key) || skip(e)) return;
+      const i = MINE.has(e.key) ? lookup(e.t) : null;
+      if (i && !i.place) return;
       const g = groups.get(e.series);
-      if (g) g.costumes.push(e);
+      if (g) g.costumes.push(i ? Object.assign({}, e, { ja: i.ja }) : e);
     });
     const list = Array.from(groups.values());
     if (rest.chars.length) list.push(rest);
     return list;
   }
 
-  // 検索。手選び・マイタグ・辞書をまとめて並べる
-  function search(q, adultOk, limit) {
+  // 検索。手選び・足したタグ・辞書をまとめて並べる。hidden なら消したタグだけを探す
+  function search(q, adultOk, limit, hidden) {
     q = norm(q);
     if (!q) return [];
-    const res = new Map();
+    const res = [], seen = new Set();
     const score = (key, ja, hay) => {
       if (key === q || ja === q) return 0;
       if (('\u0001' + hay + '\u0001').includes('\u0001' + q + '\u0001')) return 0.5;
@@ -125,22 +217,25 @@
       if (hay.includes(q)) return 3;
       return -1;
     };
-    INDEX.forEach((info, en) => {
-      if (!adultOk && info.adult) return;
-      if (HIDDEN.has(norm(en))) return;
-      const key = norm(en), ja = (info.ja || '').toLowerCase();
-      const s = score(key, ja, key + '\u0001' + ja);
+    const add = (en, key, first) => {
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (HIDDEN.has(key) !== !!hidden) return;
+      const d = DICT.get(key), m = MINE.has(key);
+      let ja, i = null;
+      if (first || m) { i = lookup(en); ja = i.ja !== en ? i.ja : ''; } else ja = d.ja;
+      const low = ja.toLowerCase();
+      // 直したタグは、元の日本語名でも見つかるようにする
+      const s = score(key, low, d ? d.hay + (first || m ? '\u0001' + low : '') : key + '\u0001' + low);
       if (s < 0) return;
-      const d = DICT.get(key);
-      res.set(key, { t: en, ja: info.ja !== en ? info.ja : (d && d.ja) || '', cat: info.cat, count: d ? d.count : 0, adult: info.adult, s: s - 0.5, mine: info.mine });
-    });
-    DICT.forEach(e => {
-      if (res.has(e.key) || HIDDEN.has(e.key) || (!adultOk && e.adult)) return;
-      const s = score(e.key, e.ja.toLowerCase(), e.hay);
-      if (s < 0) return;
-      res.set(e.key, { t: e.t, ja: e.ja, cat: e.cat, sub: e.sub, count: e.count, adult: e.adult, s });
-    });
-    return Array.from(res.values()).sort((a, b) => (a.s - b.s) || (b.count - a.count)).slice(0, limit || 150);
+      i = i || lookup(en);
+      if (!adultOk && i.adult) return;
+      res.push({ t: en, ja, cat: i.cat, sub: i.sub, count: i.count, adult: i.adult, s: first ? s - 0.5 : s, own: i.own });
+    };
+    MINE.forEach((m, key) => { if (!base(m.t)) add(m.t, key, true); });
+    INDEX.forEach((info, en) => add(en, norm(en), true));
+    DICT.forEach(e => add(e.t, e.key, false));
+    return res.sort((a, b) => (a.s - b.s) || (b.count - a.count)).slice(0, limit || 150);
   }
 
   // 同じ種類のタグ（同じカテゴリで、最後の語が同じもの。〜hair、〜eyes など）。ランダム枠の候補に使う
@@ -150,9 +245,11 @@
     const ok = (k, adult) => k !== key && k.split(' ').pop() === last && !HIDDEN.has(k) && (adultOk || !adult) && !out.has(k);
     const g = GROUP_OF.get(key);
     if (g) g.tags.forEach(([en, ja, x]) => { const k = norm(en); if (k !== key && !HIDDEN.has(k) && (adultOk || !x)) out.set(k, { t: en, ja: ja || '' }); });
-    INDEX.forEach((i, en) => { const k = norm(en); if (i.cat === info.cat && ok(k, i.adult)) out.set(k, { t: en, ja: i.ja !== en ? i.ja : '' }); });
-    (BYCAT[info.cat] || []).forEach(e => { if (ok(e.key, e.adult)) out.set(e.key, { t: e.t, ja: e.ja }); });
-    return Array.from(out.values()).slice(0, limit || 12);
+    const add = (en, k, adult) => { if (ok(k, adult)) out.set(k, { t: en, ja: '' }); };
+    MINE.forEach((m, k) => { const i = lookup(m.t); if (i.cat === info.cat) add(m.t, k, i.adult); });
+    INDEX.forEach((i, en) => { if (i.cat === info.cat) add(en, norm(en), i.adult); });
+    (BYCAT[info.cat] || []).forEach(e => add(e.t, e.key, e.adult));
+    return Array.from(out.values()).slice(0, limit || 12).map(x => ({ t: x.t, ja: jaLabel(x.t) }));
   }
 
   // ── 同時に入れると食い違うタグ ──
@@ -320,7 +417,7 @@
   }
 
   window.Prompt = {
-    ORDER, CAT, INDEX, indexTag, lookup, canonical, jaLabel, norm, isLora, loraName, fmtW, round, ordered, build, estimateTokens, parse,
+    ORDER, CAT, INDEX, setMine, base, isOwn, isEdited, isSeries, guess, subOf, lookup, canonical, jaLabel, norm, isLora, loraName, fmtW, round, ordered, build, estimateTokens, parse,
     loadDict, dictForCat, search, setCustomCats, setHidden, isHidden, seriesGroups, setArtists, isArtist, takeNewArtists,
     similar, conflicts, isGroup, groupOpts, makeGroup,
     get dictState() { return dictState; }, get dictSize() { return DICT.size; },

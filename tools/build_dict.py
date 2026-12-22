@@ -22,11 +22,12 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dict_subs import sub_of  # noqa: E402
+from dict_subs import DEFAULT, SUBS, sub_of  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(__file__).resolve().parent / ".cache"
 OUT = ROOT / "web" / "data" / "dict.json"
+RULES_JS = ROOT / "web" / "js" / "tagrules.js"
 CSV_URL = "https://raw.githubusercontent.com/DominikDoom/a1111-sd-webui-tagcomplete/main/tags/danbooru.csv"
 API = "https://danbooru.donmai.us"
 UA = "Mozilla/5.0 (compatible; tag-dictionary-builder)"
@@ -676,6 +677,10 @@ def main():
             r.pop()  # 作品も小分けも無い行は6要素のまま
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
+    # 辞書に無いタグの置き場所をアプリ側で見当づけるため、同じ規則を渡す
+    rules = {"suffix": SUFFIX, "subs": {c: [[n, r.pattern] for n, r in v] for c, v in SUBS.items()}, "default": DEFAULT}
+    RULES_JS.write_text("// tools/build_dict.py が書き出す。手で直さず tools/dict_subs.py を直す\nwindow.TAG_RULES = "
+                        + json.dumps(rules, ensure_ascii=False) + ";\n", "utf-8")
     OUT.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in out) + "\n]\n", "utf-8")
     labeled = sum(1 for r in out if r[3])
     print(f"書き出しました: {OUT}  {len(out)} 件（日本語名あり {labeled} 件, 成人向け {sum(r[5] for r in out)} 件）")

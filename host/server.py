@@ -787,7 +787,7 @@ class Ipa:
     def install(self, pid: str) -> dict:
         p = next((x for x in IPA_PRESETS if x["id"] == pid), None)
         if not p:
-            raise ValueError("知らないモデルです")
+            raise ValueError("対応していないモデルです")
         if self.dl["running"]:
             return self.status()
         d = self.models_dir()
@@ -824,7 +824,7 @@ class Ipa:
                         self.dl["progress"] = min(0.999, (base + got) / total)
                 if h.hexdigest() != sha:
                     part.unlink(missing_ok=True)
-                    raise ValueError(f"{stage}の中身が公開元と一致しません（壊れたか、差し替えられています）")
+                    raise ValueError(f"ダウンロードした{stage}が公開元のものと一致しません（破損しているか、差し替えられています）")
                 part.replace(dest)
                 base += size
             self.forge._cache.pop("ipa_lists", None)
@@ -1148,6 +1148,57 @@ class Danbooru:
                 ja[w.get("title")] = self._ja(w.get("other_names"), proper.get(w.get("title"), False))
         return {"items": [{"t": t["name"].replace("_", " "), "count": t.get("post_count") or 0,
                            "cat": DAN_CATS[t["category"]], "ja": ja.get(t["name"], "")} for t in found]}
+
+    def lookup(self, tags: list) -> dict:
+        """登録したいタグをまとめて調べ、種別・日本語名・キャラの作品を返す。見つからないタグは結果に入れない"""
+        want: dict[str, str] = {}
+        for t in tags[:60]:
+            name = re.sub(r"\s+", "_", str(t).strip().lower())
+            if name and "," not in name and len(name) <= 120 and not MINOR_TAG.search(name):
+                want[name] = str(t)
+        if not want:
+            return {"items": []}
+        # キャラ名の括弧書き「名前_(作品)」は、作品のタグとしても一緒に調べる
+        quals = {n: m.group(1) for n in want if (m := re.search(r"_\(([^()]+)\)$", n))}
+        info: dict[str, dict] = {}
+        self._tags(list(dict.fromkeys([*want, *quals.values()])), info)
+        series: dict[str, str] = {}
+        for n in want:
+            if (info.get(n) or {}).get("category") != 4:
+                continue
+            q = quals.get(n, "")
+            if (info.get(q) or {}).get("category") == 3:
+                series[n] = q
+            elif len(series) < 12:
+                try:
+                    rel = (self._get("/related_tag.json", {"query": n, "category": "copyright", "limit": 3}) or {}).get("related_tags") or []
+                except RuntimeError:
+                    rel = []
+                best = max(rel, key=lambda x: x.get("frequency") or 0, default=None)
+                if best and (best.get("frequency") or 0) >= 0.3:
+                    series[n] = best["tag"]["name"]
+        names = [n for n in dict.fromkeys([*want, *series.values()]) if n in info or n in series.values()]
+        proper = {n for n in names if n in series.values() or (info.get(n) or {}).get("category") in (1, 3, 4)}
+        ja: dict[str, str] = {}
+        for i in range(0, len(names), 60):
+            for w in self._get("/wiki_pages.json", {"search[title_comma]": ",".join(names[i:i + 60]), "limit": 60, "only": "title,other_names"}) or []:
+                ja[w.get("title")] = self._ja(w.get("other_names"), w.get("title") in proper)
+        out = []
+        for n, t in want.items():
+            if n not in info or info[n].get("category") not in DAN_CATS:
+                continue
+            label, sr = ja.get(n, ""), series.get(n, "")
+            if sr:
+                label = re.sub(r"\s*[(（][^()（）]*[)）]$", "", label) or label  # 猫猫(薬屋のひとりごと) → 猫猫
+            out.append({"t": t, "cat": DAN_CATS[info[n]["category"]], "count": info[n].get("post_count") or 0, "ja": label,
+                        "series": sr.replace("_", " "), "series_ja": ja.get(sr, "") if sr else ""})
+        return {"items": out}
+
+    def _tags(self, names: list, info: dict) -> None:
+        for i in range(0, len(names), 60):
+            for t in self._get("/tags.json", {"search[name_comma]": ",".join(names[i:i + 60]), "limit": 60}) or []:
+                if (t.get("post_count") or 0) > 0 and not t.get("is_deprecated"):
+                    info[t["name"]] = t
 
     def samples(self, tag: str, n: int = 3) -> dict:
         """絵師などのタグの作例（全年齢・評価の高い順）。小さいサムネの URL だけ返す"""
@@ -1643,6 +1694,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/danbooru/search" and method == "GET":
             try:
                 return self.send_json(app.danbooru.search((q.get("q") or [""])[0][:80]))
+            except RuntimeError as e:
+                return self.error(502, str(e))
+        if path == "/api/danbooru/lookup" and method == "POST":
+            tags = (self.read_json() or {}).get("tags")
+            try:
+                return self.send_json(app.danbooru.lookup(tags if isinstance(tags, list) else []))
             except RuntimeError as e:
                 return self.error(502, str(e))
         if path == "/api/danbooru/samples" and method == "GET":

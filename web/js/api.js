@@ -87,6 +87,7 @@
     catalog: () => req('/api/catalog', { timeout: 30000 }),
     usage: () => req('/api/usage', { timeout: 20000 }),
     danbooru: q => req('/api/danbooru/search?q=' + encodeURIComponent(q), { timeout: 60000 }),
+    danLookup: tags => req('/api/danbooru/lookup', { method: 'POST', body: { tags }, timeout: 60000 }),
     danSamples: tag => req('/api/danbooru/samples?tag=' + encodeURIComponent(tag), { timeout: 30000 }),
     ipa: () => req('/api/ipa', { timeout: 20000 }),
     ipaInstall: id => req('/api/ipa/install', { method: 'POST', body: { id } }),

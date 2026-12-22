@@ -13,7 +13,7 @@ window.TAG_DATA = {
         ['ultra-high resolution','超高解像度'], ['8k','8K'], ['4k uhd','4K UHD'], ['highres','高解像度'], ['absurdres','極高解像度'],
       ]},
     ]},
-    { id: 'style', name: 'スタイル', subs: ['画風・画材', '線・塗り・技法', '年代'], groups: [
+    { id: 'style', name: 'スタイル', subs: ['画風・画材', '線・塗り・技法', '年代', '作家'], groups: [
       { name: '画風', tags: [
         ['anime','アニメ'], ['anime coloring','アニメ塗り'], ['manga','漫画'], ['illustration','イラスト'],
         ['Kanikama Drawing Style','カニカマ画風'], ['cel shading','セルシェーディング'],
