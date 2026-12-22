@@ -15987,3 +15987,11 @@ zero (mega man)
 zhongli (genshin impact)
 zidane tribal
 shun (small) (blue archive)
+
+# ゆるゆりのキャラ（作品を外したときに名前の違いで残っていたもの）
+toshinou kyouko
+akaza akari
+funami yui
+yoshikawa chinatsu
+oomuro sakurako
+furutani himawari
