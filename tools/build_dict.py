@@ -658,7 +658,7 @@ def main():
     print(f"作品の衣装: {costumes} 件、作品を消したため外したキャラ・衣装: {dropped} 件")
 
     # 利用者が外した語は、日本語名の組み立てに使ったあとで取り除く
-    out = [r for r in out if not (r[2] == "series" and merged_series(r[0].replace(" ", "_")))]
+    out = [r for r in out if not (r[2] == "series" and merged_series(r[0].replace(" ", "_")) not in ("", r[0].replace(" ", "_")))]
     byname = {r[0]: r for r in out}
     for child, parent in TAG_MERGE.items():
         if child in byname and parent in byname:

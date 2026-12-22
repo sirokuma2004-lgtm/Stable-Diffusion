@@ -506,3 +506,14 @@ hair rollers	props
 hair straightener	props
 curling iron	props
 hot dog bun	props
+walking	action/動き
+running	action/動き
+jumping	action/動き
+flying	action/動き
+floating	action/動き
+midair	action/動き
+falling	action/動き
+crawling	action/動き
+hopping	action/動き
+pouncing	action/動き
+stretching	action/動き

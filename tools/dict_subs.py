@@ -125,6 +125,8 @@ SUBS: dict[str, list[tuple[str, re.Pattern]]] = {
                    r"pinching|over shoulder|under arm|holding|cheek|forehead|own")),
     ],
     "action": [
+        ("動き", _(r"^(walking|walking away|running|jumping|flying|floating|midair|falling|crawling|hopping|pouncing|stretching|"
+                 r"dancing|spinning|rolling|climbing|fleeing)$")),
         ("向き・座る・もたれる", _(r"^facing|^turning head|^sitting|^leaning|^lying on|^on railing|walking away")),
         ("持つ", _(r"^holding|dual wielding|between fingers|hugging (doll|book)|^carrying(?! person)")),
         ("食べる・飲む", _(r"\beat|drink|feeding|cooking|baking|food|chewing|sharing food|swallowing|pouring|smoking|grilling|icing|"
@@ -197,6 +199,22 @@ SUBS: dict[str, list[tuple[str, re.Pattern]]] = {
                       r"phoenix|shinigami|dullahan|mimic|seraph|yuki onna|golem|tiefling|griffin|ogre|satyr|sphinx|"
                       r"elemental|cupid|clone|monster girl|witch")),
     ],
+    "background": [
+        ("無地・模様", _(r"(simple|white|black|gradient|blurry|patterned|two-tone|transparent|\w+) background$|sunburst")),
+        ("舞うもの", _(r"^falling|flying paper|petals|confetti|bubbles")),
+        ("自然・空", _(r"scenery|nature|landscape|snow|\brain|sky|star|cloud|sun|moon|spring|summer|autumn|winter|forest|beach|ocean|"
+                     r"mountain|river|field|flower|tree|blossoms|water|horizon")),
+    ],
+    "lighting": [
+        ("光の効果", _(r"bloom|caustics|flare|rays|bokeh|scattering|overexposure|glow|sparkle|volumetric")),
+    ],
+    "quality": [("解像度", _(r"\dk\b|res$|resolution"))],
+    "negative": [
+        ("文字・透かし", _(r"text|watermark|signature|logo|username|name")),
+        ("人体の破綻", _(r"anatomy|hand|finger|digit|limb|neck|proportion|face|deform|disfigur|mutat|ugly")),
+        ("構図の失敗", _(r"crop|frame|error")),
+        ("成人向けを避ける", _(r"nsfw|nude|nipple")),
+    ],
     "other": [
         ("設定・パロディ", _(r"genderswap|personification|humanization|enmaided|adapted costume|costume switch|alternate universe|"
                        r"fusion|redesign|out of character|crossover|time paradox|parody|cosplay")),
@@ -206,6 +224,7 @@ SUBS: dict[str, list[tuple[str, re.Pattern]]] = {
 DEFAULT = {
     "clothing": "着こなし・状態", "hair": "髪型・結び方", "face": "表情", "body": "体の部位", "pose": "姿勢",
     "action": "日常", "play": "行為", "composition": "効果", "style": "画風・画材", "subject": "人物・職業",
+    "background": "場所・建物", "lighting": "照明", "quality": "品質", "negative": "画質",
     "other": "記号・その他", "props": "持ち物・道具",
 }
 

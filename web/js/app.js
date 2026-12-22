@@ -26,8 +26,8 @@
   };
   const COUNTS = [1, 2, 4, 8];
   const WPRESETS = [0.8, 0.9, 1, 1.2, 1.4];
-  const DICT_PAGE = 120;
-  const SUB_PAGE = 40;   // 小分けごとに最初に出す語数
+  const DICT_PAGE = 120; // 小分けの無いカテゴリで最初に出す語数
+  const SUB_PAGE = 24;   // 小分けごとに最初に出す語数
 
   const S = {
     pos: load('pos', null), neg: load('neg', null),
@@ -280,12 +280,8 @@
       const c = catOf(S.cat) || CATS[0];
       if (c.id === 'series') { $('#palette').innerHTML = renderSeries() || '<p class="empty">作品がありません。</p>'; markPalette(); return; }
       if (c.id === 'style') html += styleSetsHtml();
-      c.groups.forEach(g => {
-        const t = byUse(g.tags.filter(([en, , x]) => okTag(en, x) && P.lookup(en).place), x => x[0]);
-        if (t.length) html += group(g.name, t.map(([en]) => tagBtn(en, P.jaLabel(en))).join(''));
-      });
-      const d = P.dictForCat(c.id, S.prefs.adult), all = byUse(d.own, e => e.t).concat(byUse(d.list, e => e.t));
-      if (all.length) html += dictGroups(c, all);
+      const all = P.tagsForCat(c.id, S.prefs.adult);
+      if (all.length) html += subGroups(c, byUse(all.filter(e => e.own), e => e.t).concat(byUse(all.filter(e => !e.own), e => e.t)));
       if (P.dictState === 'loading') html += '<p class="empty">辞書を読み込んでいます…</p>';
       if (!html) html = '<p class="empty">このカテゴリにはまだタグがありません。検索で見つけたタグを長押し（PCは右クリック）して「直す」を押すと、ここへ移せます。</p>';
     }
@@ -293,19 +289,20 @@
     markPalette();
   }
 
-  // 辞書のタグ。小分け（tools/dict_subs.py）があるカテゴリは、小分けごとに見出しを付けて出す
-  function dictGroups(c, all) {
+  // カテゴリの中のタグ。小分け（tags.js の subs）があるカテゴリは、小分けごとに見出しを付けて出す
+  function subGroups(c, all) {
     const more = (key, rest) => `<button class="btn sm more" data-more="${esc(key)}">さらに表示（残り ${rest} 語）</button>`;
     const by = new Map();
     all.forEach(e => { const k = e.sub || ''; if (!by.has(k)) by.set(k, []); by.get(k).push(e); });
     if (by.size === 1 && by.has('')) {
       const n = S.dictShown[c.id] || DICT_PAGE;
-      return group('辞書のタグ', all.slice(0, n).map(e => tagBtn(e.t, e.ja, { own: e.own })).join(''), `よく使う順・${all.length} 語`)
+      return group(c.name, all.slice(0, n).map(e => tagBtn(e.t, e.ja, { own: e.own })).join(''), `よく使う順・${all.length} 語`)
         + (all.length > n ? more(c.id, all.length - n) : '');
     }
     const subs = c.subs || [];
     const order = subs.filter(x => by.has(x)).concat([...by.keys()].filter(x => !subs.includes(x)).sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1)));
-    let h = `<div class="subnav"><span>辞書のタグ</span>${order.map((x, i) =>
+    // 小分けへ移動するボタン。1〜2画面で見渡せる語数なら出さない
+    let h = all.length <= 40 ? '' : `<div class="subnav">${order.map((x, i) =>
       `<button class="subj" data-subjump="${i}">${esc(x || 'その他')}<small>${by.get(x).length}</small></button>`).join('')}</div>`;
     order.forEach((x, i) => {
       const list = by.get(x), key = c.id + ':' + x, n = S.dictShown[key] || SUB_PAGE;
@@ -357,7 +354,7 @@
       : gone.length ? '' : `<p class="empty">「${esc(q)}」は辞書にありません。</p>`;
     if (gone.length) html += group('消したタグ', gone.map(r => tagBtn(r.t, r.ja, { gone: true, note: '戻す' })).join(''), '押すと一覧に戻ります');
     const exact = res.concat(gone).some(r => P.norm(r.t) === P.norm(q) || (r.ja && r.ja === q));
-    if (!exact && !hasJa(q)) html += group('辞書に無いタグ', tagBtn(q, '', { raw: true, note: 'このまま使う' }));
+    if (!exact && !hasJa(q) && !P.lookup(q)) html += group('辞書に無いタグ', tagBtn(q, '', { raw: true, note: 'このまま使う' }));
     return html + danHtml(q);
   }
   // Danbooru で探す（辞書に無いキャラ・作品・絵師など）。選ぶと登録の画面を開く
@@ -695,7 +692,7 @@
   const seriesName = k => P.jaLabel(k) || k;
   function placeText(r) {
     const c = P.CAT[r.cat] || P.CAT.other;
-    const sub = r.cat === 'character' ? (r.sub ? r.sja || seriesName(r.sub) : 'その他の作品') : r.sub || r.group || '';
+    const sub = r.cat === 'character' ? (r.sub ? r.sja || seriesName(r.sub) : 'その他の作品') : r.sub || '';
     return c.name + (sub ? ' › ' + sub : '');
   }
   function placeHtml(r, i) {
@@ -707,8 +704,7 @@
       h += `<div class="field"><label for="rs${i}">作品</label><select class="input" id="rs${i}" data-rs><option value="">その他の作品</option>${list.map(([k, n]) => `<option value="${esc(k)}" ${k === r.sub ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
       return h;
     }
-    // もとの場所が手選びのグループ（髪色など）のタグは、そのグループも選べるようにする
-    const subs = (r.group0 && r.cat === r.cat0 ? [['', r.group0]] : []).concat((c.subs || []).map(x => [x, x]));
+    const subs = (c.subs || []).map(x => [x, x]);
     if (subs.length) h += `<div class="field"><div class="lab">小分け</div><div class="rgrid">${subs.map(([v, n]) => `<button type="button" class="btn sm ${v === r.sub ? 'on' : ''}" data-rsub="${esc(v)}">${esc(n)}</button>`).join('')}</div></div>`;
     return h;
   }
@@ -717,7 +713,7 @@
     if (c) {
       if (c.dataset.rc === r.cat) return false;
       r.cat = c.dataset.rc; r.touched = true;
-      r.sub = r.cat === 'character' ? r.ser || '' : r.b && r.cat === r.cat0 ? r.b.sub : P.subOf(r.t, r.cat);
+      r.sub = r.cat === 'character' ? r.ser || '' : r.b && r.cat === r.b.cat ? r.b.sub : P.subOf(r.t, r.cat);
       return true;
     }
     if (s) { r.sub = s.dataset.rsub; r.touched = true; return true; }
@@ -801,9 +797,8 @@
   function openFix(t) {
     const i = P.lookup(t); if (!i) { openRegister([t]); return; }
     const b = P.base(t), k = P.norm(t), m = Object.values(S.lib.mytags).flat().find(x => P.norm(x[0]) === k);
-    const group0 = b ? b.group : '';
-    FIX = { t: b ? b.t : t, b, ja: P.jaLabel(t), cat: i.cat, sub: i.cat === 'character' ? i.series : i.place && b.curated ? '' : i.sub, ser: i.series, sja: (m && m[3]) || '',
-      group0, cat0: b ? b.cat : '', edited: P.isEdited(t) };
+    FIX = { t: b ? b.t : t, b, ja: P.jaLabel(t), cat: i.cat, sub: i.cat === 'character' ? i.series : i.sub, ser: i.series, sja: (m && m[3]) || '',
+      edited: P.isEdited(t) };
     renderFix();
   }
   function renderFix() {
@@ -863,7 +858,7 @@
     const info = lora || grp ? null : P.lookup(t), un = !info && !lora && !grp, gone = !!info && P.isHidden(t);
     $('#tagWhere').hidden = lora || grp;
     $('#tagWhere').innerHTML = un ? '<b>辞書に無いタグです。</b>登録しなくても生成には使えます。'
-      : info ? `${esc(placeText({ cat: info.cat, sub: info.cat === 'character' ? info.series : info.sub, group: info.group }))}${info.own ? '　<b>自分で足したタグ</b>' : info.edited ? '　<b>直したタグ</b>' : ''}` : '';
+      : info ? `${esc(placeText({ cat: info.cat, sub: info.cat === 'character' ? info.series : info.sub }))}${info.own ? '　<b>自分で足したタグ</b>' : info.edited ? '　<b>直したタグ</b>' : ''}` : '';
     $('#tagReg').hidden = !un; $('#tagEdit').hidden = !info;
     $('#tagDel').textContent = gone ? '一覧に戻す' : '消す'; $('#tagDel').classList.toggle('danger', !gone);
     $('#tagDelNote').hidden = !info;
