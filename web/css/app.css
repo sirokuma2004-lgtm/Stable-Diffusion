@@ -292,17 +292,34 @@ img.nsfw { filter: blur(10px); }
 .civ-b { flex: 1; display: grid; gap: 5px; align-content: start; } .civ-b b { font-size: 14px; overflow-wrap: anywhere; line-height: 1.35; } .civ-m { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 12px; color: var(--ink3); } .civ-w { display: flex; flex-wrap: wrap; gap: 0 12px; } .civ-w .link { font-size: 13px; padding: 3px 0; }
 
 /* ── ギャラリー ── */
-#app[data-view="gallery"] .gallery { display: grid; position: absolute; inset: var(--sat) 0 0; z-index: 4; background: var(--g0); grid-template-rows: auto minmax(0, 1fr) auto; }
-.gal-h { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 16px; } .gal-h h2 { margin: 0; flex: 1; font-size: 20px; } .gal-h h2 small { font-size: 13px; font-weight: 400; color: var(--ink3); margin-left: 8px; }
+#app[data-view="gallery"] .gallery { display: grid; position: absolute; inset: var(--sat) 0 0; z-index: 4; background: var(--g0); grid-template: "h" auto "f" auto "w" minmax(0, 1fr) "b" auto / minmax(0, 1fr); }
+.gal-h { grid-area: h; display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px 16px; min-height: 50px; } .gal-h h2 { margin: 0; flex: 1; font-size: 20px; white-space: nowrap; } .gal-h h2 small { font-size: 13px; font-weight: 400; color: var(--ink3); margin-left: 8px; font-variant-numeric: tabular-nums; }
 .star-btn[aria-pressed="true"] { color: var(--act2); } .star-btn[aria-pressed="true"] svg.i { fill: currentColor; }
-.gal-wall { overflow-y: auto; overscroll-behavior: contain; } .gal-wall h3 { font-size: 13px; font-weight: 600; color: var(--ink2); margin: 14px 16px 8px; } .gal-wall h3:first-child { margin-top: 2px; } .gal-wall .empty { padding: 0 16px; }
-.gal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 3px; }
+.gal-f { grid-area: f; display: flex; align-items: center; gap: 4px; padding: 2px 12px 8px; }
+.gal-q { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--g2); border-radius: 12px; padding: 5px 8px 5px 12px; min-height: 44px; color: var(--ink3); } .gal-q:focus-within { outline: 2px solid var(--act); }
+.gal-q input { flex: 1 1 120px; border: 0; background: none; outline: 0; font-size: 16px; color: var(--ink); min-height: 30px; user-select: text; -webkit-user-select: text; } .gal-q input::placeholder { font-size: 14px; }
+.gal-q .chip { background: var(--ink); color: var(--g0); padding: 4px 6px 4px 10px; font-weight: 600; } .gal-q .chip.lora { background: var(--lora2); color: var(--lora); } .gal-q .chip svg.i { width: 15px; height: 15px; }
+#galFindX { display: none; } .finding #galFindX { display: block; }
+.gal-sug { display: none; } .finding .gal-sug { display: block; grid-area: w / w / b / w; z-index: 3; background: var(--g0); overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 24px; }
+.gal-sug h3 { font-size: 13px; font-weight: 600; color: var(--ink3); margin: 14px 0 8px; } .gal-sug .tags:first-child { margin-top: 6px; }
+.gal-wall { grid-area: w; overflow-y: auto; overscroll-behavior: contain; position: relative; scrollbar-width: none; } .gal-wall h3 { font-size: 13px; font-weight: 600; color: var(--ink2); margin: 0; padding: 14px 16px 8px; } .gal-wall h3:first-child { padding-top: 2px; } .gal-wall h3 small { font-weight: 400; font-size: 12px; color: var(--ink3); margin-left: 8px; } .gal-wall .empty { padding: 0 16px; }
+.gal-grid { display: grid; grid-template-columns: repeat(var(--c, 3), minmax(0, 1fr)); gap: 3px; margin-bottom: 3px; }
+.gal-grid > i { background: var(--g2); aspect-ratio: 3 / 4; }
 .gal-grid button { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: var(--g2); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .gal-grid img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; }
 .gal-grid .star { position: absolute; top: 4px; right: 6px; color: var(--act); font-size: 17px; line-height: 1.2; text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
+#galGrid { touch-action: pan-y; } #galGrid:not(.selecting) .selmark { display: none; } .gal-f[inert] { opacity: .35; }
+/* 日付のつまみ。送っている間だけ出る */
+.gal-scrub { position: absolute; right: 0; z-index: 2; width: 34px; height: 48px; display: flex; align-items: center; justify-content: flex-end; opacity: 0; pointer-events: none; transition: opacity .2s; touch-action: none; cursor: grab; }
+.gal-scrub.on { opacity: 1; pointer-events: auto; } .finding .gal-scrub { display: none; }
+.gal-scrub i { width: 22px; height: 44px; border-radius: 11px 0 0 11px; background: color-mix(in srgb, var(--ink) 86%, transparent); position: relative; } .gal-scrub i::after { content: ""; position: absolute; inset: 16px 5px; border-block: 2px solid var(--g0); } .gal-scrub.drag i { background: var(--act); }
+.gal-scrub b { position: absolute; right: 30px; white-space: nowrap; background: var(--ink); color: var(--g0); border-radius: 10px; padding: 5px 12px; font-size: 13px; opacity: 0; transition: opacity .15s; pointer-events: none; } .gal-scrub.drag b { opacity: 1; font-size: 16px; right: 44px; padding: 8px 14px; }
+.gal-b { grid-area: b; }
+@media (min-width: 900px) { #app[data-view="gallery"] .gallery { grid-template: "h f" auto "w w" minmax(0, 1fr) "b b" auto / auto minmax(0, 1fr); } .gal-f { padding: 6px 12px 6px 4px; } .gal-wall h3:first-child { padding-top: 6px; } }
+.v-words button.chip { font: inherit; font-size: 14px; }
 .selecting .selmark { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; background: rgba(0, 0, 0, .3); }
 .gal-grid button.sel::after { content: ""; position: absolute; inset: 0; border: 4px solid var(--act); } .gal-grid button.sel .selmark { background: var(--act); border-color: var(--act); } .gal-grid button.sel .selmark::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--on); font-size: 14px; font-weight: 700; }
-.gal-foot { display: flex; justify-content: center; padding: 16px 0 20px; } .gal-b { display: flex; gap: 8px; padding: 8px 12px calc(12px + var(--sab)); background: var(--g1); } .gal-b .btn > svg.i { width: 19px; height: 19px; }
+.gal-b { display: flex; gap: 8px; padding: 8px 12px calc(12px + var(--sab)); background: var(--g1); } .gal-b .btn > svg.i { width: 19px; height: 19px; }
 .blur :is(.gal-grid, .thumbs, .roll, .th, #presets) img { filter: blur(14px) saturate(.6); } .blur ~ .dlg :is(.im-pick, .chip) img, .blur ~ #dlgPresets img { filter: blur(10px); }
 
 /* ── 1枚を見る ── */
@@ -339,7 +356,7 @@ img.nsfw { filter: blur(10px); }
   .dlg { margin: auto; border-radius: 20px; max-height: calc(100% - 40px); } .dlg.small { max-width: 440px; }
   .dlg.viewer { margin: 0; } .dlg.viewer[open] { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 340px; }
   .v-info { border-radius: 0; max-height: none; align-content: end; padding-top: calc(14px + var(--sat)); } .v-info:has(#vMore[open]) { align-content: start; } .v-words { max-height: none; } .v-acts { display: grid; grid-template-columns: repeat(3, 1fr); } .v-info .row2 { flex-direction: column; } .v-info .row2 .btn { flex: none; }
-  .gal-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); } .gal-b { justify-content: center; } .gal-b .btn.grow { flex: 0 1 260px; }
+  .gal-b { justify-content: center; } .gal-b .btn.grow { flex: 0 1 260px; }
   .toast { bottom: calc(92px + var(--sab)); }
 }
 /* 横に広くて低い画面（スマホの横向きなど） */

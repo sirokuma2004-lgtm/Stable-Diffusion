@@ -39,7 +39,7 @@
     edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {},
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
     jobs: load('jobs', []), queue: [], recent: load('recent', []), i2i: load('i2i', null),
-    gal: load('gal', []), galTotal: load('galTotal', 0), galFav: false, galSel: null,
+    gal: load('gal', []), galTotal: load('galTotal', 0), galFav: false, galSel: null, galQ: [], galDays: [],
     dictV: '', view: 'gen',
     negOpen: load('negOpen', null), tip: load('tip', true),
     pending: load('pending', []), usage: load('usage', {}),
@@ -53,6 +53,7 @@
   if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
   fixLib();
   if (!Array.isArray(S.pending)) S.pending = [];
+  if (!Array.isArray(S.gal)) S.gal = [];
   if (!Array.isArray(S.recent)) S.recent = [];
   P.setHidden(S.lib.hidden);
   P.setArtists(S.lib.artists);
@@ -205,7 +206,7 @@
     b.dataset.go = open ? 'gen' : 'tags';
     b.innerHTML = open ? ic('down') + '<span>閉じる</span>' : ic('tag') + '<span>タグ</span>';
     if (open) $('#roll').scrollLeft = 0;
-    if (v === 'gallery') { renderGallery(); loadGallery(true); }
+    if (v === 'gallery') { renderGallery(); loadGallery(); }
   }
 
   // ── カテゴリ ──
@@ -1131,7 +1132,7 @@
       }
       if (!wasOnline) {
         syncLibrary();
-        poll(); syncDict(); loadGallery(true);
+        poll(); syncDict(); loadGallery();
       }
     } catch (e) {
       S.online = false;
@@ -1626,7 +1627,7 @@
   function jobFinished(j) {
     if (j.results && j.results.length) {
       S.lastSeed = j.results[0].seed; save('lastSeed', S.lastSeed);
-      addResults(j.results); loadUsage(); loadGallery(true);
+      addResults(j.results); loadUsage(); loadGallery();
       if (j.state === 'interrupted') toast(`中断しました（${j.results.length} 枚を保存）`);
       else if (S.view === 'gallery') toast(`${j.results.length} 枚生成しました`);
     } else if (j.state === 'error') toast('生成に失敗しました：' + (j.error || ''), 5000);
@@ -1692,7 +1693,6 @@
   function setRecent(list) { S.recent = list.slice(0, RECENT); save('recent', S.recent); renderRoll(); }
   function addResults(list) {
     const ids = new Set(list.map(r => r.id));
-    if (!S.galFav) { S.galTotal += list.filter(r => !S.gal.some(x => x.id === r.id)).length; S.gal = list.concat(S.gal.filter(r => !ids.has(r.id))); }
     setRecent(list.concat(S.recent.filter(r => !ids.has(r.id))));
     $('#roll').scrollLeft = 0;
   }
@@ -1719,54 +1719,254 @@
     const b = e.target.closest('[data-ri]');
     if (S.view === 'tags') { setView('gen'); return; }   // 小さく残っている絵を押したら、大きい表示に戻す
     if (!b) return;
-    const r = S.recent[+b.dataset.ri], i = S.galFav ? -1 : S.gal.findIndex(x => x.id === r.id);
+    const r = S.recent[+b.dataset.ri], i = galPlain() ? S.gal.findIndex(x => x && x.id === r.id) : -1;
     if (i >= 0) openViewer(S.gal, i); else openViewer(S.recent, +b.dataset.ri);
   }));
 
   // ── ギャラリー ──
-  const PAGE = 60;
-  async function loadGallery(reset) {
-    if (!S.online) { if (S.gal.length) { renderGallery(); return; } $('#galGrid').dataset.sig = ''; $('#galGrid').innerHTML = '<p class="empty">ホストPCに接続すると、生成した画像がここに並びます。</p>'; $('#galMore').hidden = true; return; }
+  // S.gal は、今の絞り込みに合う絵を新しい順に並べたもの。要る所だけホストから読むので、まだ読んでいない所は空いている。
+  // 枚数と日付（S.galDays）は先に分かるので、一覧の高さは最初から決まる。つまみで古い日付へ飛べるのはこのため
+  const PAGE = 60, ROWS = 12;
+  const galFilter = () => ({ fav: S.galFav, q: S.galQ.map(x => [x.k, x.v]) });
+  const galPlain = () => !S.galFav && !S.galQ.length;
+  const galKey = () => JSON.stringify(galFilter());
+  let galAt = '', galCols = 0, galTops = [], galSeen = null;
+  const galWait = new Map();  // 読み込み中のページ
+  function ensureGal(from, to) {
+    const jobs = [], list = S.gal;
+    for (let p = Math.floor(Math.max(0, from) / PAGE); p * PAGE < Math.min(to, list.length); p++) {
+      const a = p * PAGE, b = Math.min(a + PAGE, list.length);
+      let hole = false; for (let i = a; i < b; i++) if (!list[i]) { hole = true; break; }
+      if (!hole) continue;
+      if (!galWait.has(p)) galWait.set(p, Api.history(a, PAGE, galFilter()).then(r => {
+        if (S.gal !== list) return;
+        galWait.delete(p);
+        if (r.total !== S.galTotal) { loadGallery(); return; }
+        r.items.forEach((x, i) => { list[a + i] = x; });
+      }, () => new Promise(ok => setTimeout(() => { galWait.delete(p); ok(); }, 3000))));
+      jobs.push(galWait.get(p));
+    }
+    return jobs.length ? Promise.all(jobs) : null;
+  }
+  async function loadGallery() {
+    if (!S.online) { if (!S.galDays.length) S.galDays = daysOf(S.gal); renderGallery(); return; }
+    const key = galKey();
     try {
-      const r = await Api.history(reset ? 0 : S.gal.length, PAGE, S.galFav);
-      S.gal = reset ? r.items : S.gal.concat(r.items);
-      S.galTotal = r.total;
-      if (!S.galFav && reset) setRecent(S.gal);
-      if (!S.galFav) { save('gal', S.gal.slice(0, PAGE)); save('galTotal', S.galTotal); }
+      const r = await Api.history(0, PAGE, galFilter());
+      if (key !== galKey()) return;
+      // 変わっていなければ、読んである分をそのまま使う
+      if (key !== galAt || r.total !== S.galTotal || (S.gal[0] || {}).id !== (r.items[0] || {}).id) { S.gal = []; galWait.clear(); }
+      if (key !== galAt) $('#galWall').scrollTop = 0;
+      galAt = key; S.gal.length = r.total; r.items.forEach((x, i) => { S.gal[i] = x; });
+      S.galTotal = r.total; S.galDays = r.days || [['', r.total]];
+      if (galPlain()) { setRecent(r.items); save('gal', r.items); save('galTotal', r.total); }
       renderGallery();
     } catch (e) { if (S.view === 'gallery') toast('ギャラリーを読み込めません：' + e.message); }
   }
+  const dayOf = r => String(r.file).split('/')[0];
+  function daysOf(list) {
+    const out = []; list.forEach(r => { const d = dayOf(r); if (!out.length || out[out.length - 1][0] !== d) out.push([d, 0]); out[out.length - 1][1]++; });
+    return out;
+  }
+  function dayName(s) {
+    if (!s) return '新しい順';
+    const [y, m, d] = s.split('-').map(Number), t = new Date(y, m - 1, d), now = new Date();
+    if (!d) return s;
+    const n = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - t) / 864e5);
+    return n <= 0 ? '今日' : n === 1 ? '昨日' : (y === now.getFullYear() ? '' : y + '年') + `${m}月${d}日（${'日月火水木金土'[t.getDay()]}）`;
+  }
   function renderGallery() {
     if (S.view !== 'gallery') return;
+    renderGalleryBar();
+    const wall = $('#galWall'), grid = $('#galGrid'), W = wall.clientWidth, sel = S.galSel;
+    galCols = Math.max(3, Math.floor((W + 3) / ((mobile() ? 124 : 168) + 3)));
+    const sig = JSON.stringify([S.galDays, galCols, W, S.gal.length, galAt, S.online, new Date().toDateString()]);
+    grid.classList.toggle('selecting', !!sel);
+    if (grid.dataset.sig !== sig) {
+      grid.dataset.sig = sig;
+      const cell = (W - 3 * (galCols - 1)) / galCols * 4 / 3, step = galCols * ROWS; let off = 0;
+      grid.style.setProperty('--c', galCols);
+      grid.innerHTML = S.gal.length ? S.galDays.map(([d, n]) => {
+        let h = `<h3 data-d="${esc(d)}">${dayName(d)}<small>${n} 枚</small></h3>`;
+        for (let i = 0; i < n; i += step) { const k = Math.min(step, n - i), rows = Math.ceil(k / galCols); h += `<div class="gal-grid" data-off="${off + i}" data-n="${k}" style="height:${(rows * cell + (rows - 1) * 3).toFixed(2)}px"></div>`; }
+        off += n; return h;
+      }).join('') : `<p class="empty">${galEmpty()}</p>`;
+      if (galSeen) galSeen.disconnect();
+      galSeen = new IntersectionObserver(es => {
+        es.forEach(e => { e.target.vis = e.isIntersecting; dropCells(e.target); });
+        drawSoon();
+      }, { root: wall, rootMargin: '700px 0px' });
+      grid.querySelectorAll('.gal-grid').forEach(x => galSeen.observe(x));
+      galTops = Array.from(grid.querySelectorAll('h3')).map(h => [h.offsetTop, h.firstChild.data]);
+    }
+    drawGal(); syncScrub(false);
+  }
+  function galEmpty() {
+    if (!S.online) return 'ホストPCに接続すると、生成した画像がここに並びます。';
+    if (S.galQ.length) return `${S.galQ.map(x => '「' + galLabel(x) + '」').join('と')}で作った絵はありません。`;
+    return S.galFav ? 'お気に入りの絵はまだありません。絵を開いて「お気に入り」を押すと、ここに並びます。' : 'まだ絵がありません。生成した絵がここに並びます。';
+  }
+  // 見えなくなった絵は外して軽くする（なぞっている間は、指の下の絵が消えると操作が途切れるので残す）
+  function dropCells(el) { if (!el.vis && !drag && el.firstChild) { el.innerHTML = ''; el.sig = ''; } }
+  let drawTimer = null;
+  // つまみで飛ばしている間は、止まってから読む
+  function drawSoon() { clearTimeout(drawTimer); if (scrubbing) drawTimer = setTimeout(drawGal, 110); else drawGal(); }
+  function drawGal() {
+    $$('#galGrid .gal-grid').forEach(el => {
+      if (!el.vis || (drag && drag.el === el)) return;
+      const off = +el.dataset.off, n = +el.dataset.n, l = Array.from({ length: n }, (_, i) => S.gal[off + i]);
+      const w = l.includes(undefined) && S.online ? ensureGal(off, off + n) : null;
+      if (w) w.then(drawGal);
+      const sig = l.map(r => (r ? r.id + (r.fav ? '*' : '') : '-')).join();
+      if (el.sig === sig) return;
+      el.sig = sig;
+      el.innerHTML = l.map((r, i) => (r ? `<button data-gi="${off + i}" aria-label="絵 ${off + i + 1}"><img src="${esc(Api.imageUrl(r.file, true))}" alt="" decoding="async">${r.fav ? '<span class="star" aria-label="お気に入り">★</span>' : ''}<span class="selmark"></span></button>` : '<i></i>')).join('');
+    });
+    markSel();
+  }
+  function renderGalleryBar() {
     const sel = S.galSel;
-    $('#galGrid').classList.toggle('selecting', !!sel);
-    const sig = JSON.stringify([S.gal.map(r => r.id + (r.fav ? '*' : '')), sel ? Array.from(sel) : null, S.galFav, new Date().toDateString()]);
-    if ($('#galGrid').dataset.sig !== sig) { $('#galGrid').dataset.sig = sig; $('#galGrid').innerHTML = galGridHtml(sel); }
-    renderGalleryBar(sel);
-  }
-  function dayName(t) {
-    const d = new Date(t * 1000), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-    const n = Math.round((day(new Date()) - day(d)) / 864e5);
-    return n <= 0 ? '今日' : n === 1 ? '昨日' : (d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '年') + `${d.getMonth() + 1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）`;
-  }
-  function galGridHtml(sel) {
-    if (!S.gal.length) return `<p class="empty">${S.galFav ? 'お気に入りの絵はまだありません。絵を開いて「お気に入り」を押すと、ここに並びます。' : 'まだ絵がありません。生成した絵がここに並びます。'}</p>`;
-    const days = [];
-    S.gal.forEach((r, i) => { const n = dayName(r.created); if (!days.length || days[days.length - 1][0] !== n) days.push([n, []]); days[days.length - 1][1].push([r, i]); });
-    return days.map(([n, l]) => `<h3>${n}</h3><div class="gal-grid">` + l.map(([r, i]) => `<button data-gi="${i}" class="${sel && sel.has(r.id) ? 'sel' : ''}" aria-label="絵 ${i + 1} を${sel ? '選ぶ' : '開く'}"><img src="${esc(Api.imageUrl(r.file, true))}" alt="" ${i < 24 ? '' : 'loading="lazy" '}decoding="async">${r.fav ? '<span class="star" aria-label="お気に入り">★</span>' : ''}${sel ? '<span class="selmark"></span>' : ''}</button>`).join('') + '</div>').join('');
-  }
-  function renderGalleryBar(sel) {
     $('#galTitle').textContent = sel ? `${sel.size} 枚を選択` : S.galFav ? 'お気に入り' : 'ギャラリー';
-    $('#galCount').textContent = sel ? '' : `${S.galTotal} 枚`;
-    $('#galMore').hidden = S.gal.length >= S.galTotal;
+    $('#galCount').textContent = sel ? '' : `${S.galTotal.toLocaleString()} 枚`;
     $('#galFav').setAttribute('aria-pressed', String(S.galFav));
     $('#galFav').hidden = !!sel; $('#galSelAll').hidden = !sel;
     $('#galSelBar').hidden = !sel; $('#galBar').hidden = !!sel;
-    if (sel) {
-      $('#galSelDel').disabled = !sel.size;
-      if (!galDelArmed) $('#galSelDel').textContent = '削除';
-    }
+    $('#galFindBox').inert = !!sel;
+    $('#galChips').innerHTML = S.galQ.map((x, i) => `<button class="chip ${x.k === 'lora' ? 'lora' : ''}" data-gx="${i}" aria-label="${esc(galLabel(x))} の絞り込みを外す"><span class="t">${esc(galLabel(x))}</span>${ic('x')}</button>`).join('');
+    $('#galFind').placeholder = S.galQ.length ? 'さらに絞り込む' : 'タグ・モデル・LoRA で絞り込む';
+    if (sel) { $('#galSelDel').disabled = !sel.size; if (!galDelArmed) $('#galSelDel').textContent = '削除'; }
   }
+  // 消した絵を、読んである一覧から抜く
+  function dropFromGal(ids) {
+    const gone = new Set(ids);
+    [S.gal, vList === S.gal ? [] : vList].forEach((l, k) => {
+      for (let i = l.length - 1; i >= 0; i--) if (l[i] && gone.has(l[i].id)) {
+        if (!k) { const d = S.galDays.find(x => x[0] === dayOf(l[i])); if (d) d[1]--; S.galTotal--; }
+        l.splice(i, 1);
+      }
+    });
+    S.galDays = S.galDays.filter(x => x[1] > 0);
+    setRecent(S.recent.filter(x => !gone.has(x.id)));
+    galWait.clear();
+  }
+
+  // ── 日付のつまみ ──
+  let scrubbing = false, scrubTimer = null;
+  function syncScrub(show) {
+    const w = $('#galWall'), s = $('#galScrub'), max = w.scrollHeight - w.clientHeight, H = w.clientHeight - 56;
+    s.hidden = max < w.clientHeight * 1.5; if (s.hidden) return;
+    s.style.top = w.offsetTop + 4 + H * (w.scrollTop / max) + 'px';
+    let d = galTops[0]; for (const x of galTops) if (x[0] <= w.scrollTop + 60) d = x; else break;
+    $('#galDay').textContent = d ? d[1] : '';
+    if (show) { s.classList.add('on'); clearTimeout(scrubTimer); scrubTimer = setTimeout(() => { if (!scrubbing) s.classList.remove('on'); }, 1400); }
+  }
+  $('#galWall').addEventListener('scroll', () => syncScrub(true), { passive: true });
+  $('#galScrub').addEventListener('pointerdown', e => {
+    const s = $('#galScrub'), w = $('#galWall'), H = w.clientHeight - 56, y0 = e.clientY - s.offsetTop;
+    e.preventDefault(); scrubbing = true; s.setPointerCapture(e.pointerId); s.classList.add('on', 'drag');
+    const mv = ev => { w.scrollTop = Math.max(0, Math.min(1, (ev.clientY - y0 - w.offsetTop - 4) / H)) * (w.scrollHeight - w.clientHeight); };
+    const up = () => { scrubbing = false; s.classList.remove('drag'); s.removeEventListener('pointermove', mv); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up); drawGal(); syncScrub(true); };
+    s.addEventListener('pointermove', mv); s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
+  });
+  new ResizeObserver(() => renderGallery()).observe($('#galWall'));
+
+  // ── 絞り込み ──
+  const galLabel = x => (x.k === 'tag' ? P.jaLabel(x.v) || x.v : x.k === 'model' ? shortModel(x.v) : x.v);
+  let facets = null, facetKey = '';
+  async function openFind() {
+    $('.gallery').classList.add('finding'); $('#galSug').scrollTop = 0; renderFind();
+    const key = galKey() + S.galTotal; if (key === facetKey || !S.online) return;
+    try { const f = await Api.facets(galFilter()); facets = f; facetKey = key; } catch (e) { toast(e.message); }
+    renderFind();
+  }
+  function closeFind() { $('.gallery').classList.remove('finding'); $('#galFind').value = ''; $('#galFind').blur(); }
+  const finding = () => $('.gallery').classList.contains('finding');
+  function renderFind() {
+    if (!finding()) return;
+    const box = $('#galSug'), q = $('#galFind').value.trim().toLowerCase();
+    if (!facets) { box.innerHTML = `<p class="empty">${S.online ? '読み込んでいます…' : 'ホストPCに接続すると絞り込めます。'}</p>`; return; }
+    const used = new Set(S.galQ.map(x => x.k + ':' + x.v));
+    const pick = (k, l) => l.filter(([v]) => !used.has(k + ':' + v)).map(([v, n]) => ({ k, v, n, l: galLabel({ k, v }) }));
+    let tags = pick('tag', facets.tags), models = pick('model', facets.models), loras = pick('lora', facets.loras);
+    const btn = x => `<button class="tag" data-gk="${x.k}" data-gv="${esc(x.v)}"><span class="ja">${esc(x.l)}</span><span class="cnt">${x.n.toLocaleString()} 枚</span></button>`;
+    const sec = (h, l) => (l.length ? `<h3>${h}</h3><div class="tags">${l.map(btn).join('')}</div>` : '');
+    if (q) {
+      const hit = new Set(P.search(q, true, 400).map(x => P.norm(x.t))), ok = x => x.l.toLowerCase().includes(q) || x.v.toLowerCase().includes(q) || (x.k === 'tag' && hit.has(P.norm(x.v)));
+      const rank = x => (x.l.toLowerCase().startsWith(q) ? 0 : 1);
+      const l = tags.concat(models, loras).filter(ok).sort((a, b) => rank(a) - rank(b) || b.n - a.n).slice(0, 60);
+      box.innerHTML = l.length ? `<div class="tags">${l.map(btn).join('')}</div>` : `<p class="empty">「${esc($('#galFind').value.trim())}」で作った絵は${S.galQ.length ? '、今の絞り込みの中に' : ''}ありません。</p>`;
+      return;
+    }
+    // ほとんどの絵に入っている語で絞っても意味がないので、最初の候補からは外す
+    const cat = x => (P.lookup(x.v) || {}).cat, chr = tags.filter(x => cat(x) === 'character').slice(0, 12);
+    tags = tags.filter(x => x.n < S.galTotal * .8 && !['quality', 'negative', 'character'].includes(cat(x))).slice(0, 24);
+    box.innerHTML = sec('キャラクター', chr) + sec('よく使うタグ', tags) + (models.length > 1 ? sec('モデル', models) : '') + sec('LoRA', loras.slice(0, 12)) || '<p class="empty">絞り込める語がありません。</p>';
+  }
+  function setGalQ(l) { S.galQ = l; S.galSel = null; if (finding()) closeFind(); renderGalleryBar(); loadGallery(); }
+  $('#galFind').addEventListener('focus', openFind);
+  $('#galFind').addEventListener('input', renderFind);
+  $('#galFind').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { const b = $('#galSug [data-gv]'); if (b && e.target.value.trim()) b.click(); }
+    if (e.key === 'Escape') { e.stopPropagation(); closeFind(); }
+    if (e.key === 'Backspace' && !e.target.value && S.galQ.length) setGalQ(S.galQ.slice(0, -1));
+  });
+  $('#galFindX').addEventListener('click', closeFind);
+  $('#galSug').addEventListener('click', e => { const b = e.target.closest('[data-gv]'); if (b) setGalQ(S.galQ.concat({ k: b.dataset.gk, v: b.dataset.gv })); });
+  $('#galChips').addEventListener('click', e => { const b = e.target.closest('[data-gx]'); if (b) setGalQ(S.galQ.filter((_, i) => i !== +b.dataset.gx)); });
+  // 開いた絵の語を押すと、その語の絵だけを並べる
+  $('#vWords').addEventListener('click', e => {
+    const b = e.target.closest('[data-gv]'); if (!b) return;
+    $('#dlgView').close(); S.galFav = false; S.galQ = [{ k: b.dataset.gk, v: b.dataset.gv }]; S.galSel = null; setView('gallery');
+  });
+
+  // ── なぞって選ぶ ──
+  // 長押ししたまま動かすと、押した絵から指の下の絵までをまとめて選ぶ。選択中は、横へなぞるだけで始まる（縦は一覧を送る）。
+  // 選んである絵からなぞり始めると、外す
+  let drag = null;
+  function galIndexAt(x, y) {
+    const w = $('#galWall').getBoundingClientRect(), px = Math.max(w.left + 1, Math.min(w.right - 1, x)), py = Math.max(w.top + 1, Math.min(w.bottom - 1, y));
+    const g = document.elementsFromPoint(px, py).find(el => el.classList.contains('gal-grid') && el.dataset.off); if (!g) return -1;
+    const b = g.getBoundingClientRect(), n = +g.dataset.n, rows = Math.ceil(n / galCols);
+    const c = Math.min(galCols - 1, Math.floor((px - b.left) / b.width * galCols)), l = Math.min(rows - 1, Math.floor((py - b.top) / b.height * rows));
+    return +g.dataset.off + Math.min(n - 1, l * galCols + c);
+  }
+  function startDrag(i, x, y, pid, el) {
+    const r = S.gal[i]; if (!r || drag) return;
+    const base = new Set(S.galSel || []), first = !S.galSel;
+    drag = { from: i, to: i, add: !base.has(r.id), base, x, y, el };
+    galSkip = true; galDelArmed = false;
+    try { $('#galGrid').setPointerCapture(pid); } catch (e) { /* 指がもう離れている */ }
+    applyDrag(drag); if (first) renderGallery();
+    drag.raf = requestAnimationFrame(edgeScroll);
+  }
+  function applyDrag(d) {
+    const sel = new Set(d.base), lo = Math.min(d.from, d.to), hi = Math.max(d.from, d.to); let hole = false;
+    for (let i = lo; i <= hi; i++) { const r = S.gal[i]; if (!r) hole = true; else if (d.add) sel.add(r.id); else sel.delete(r.id); }
+    S.galSel = d.sel = sel; markSel(); renderGalleryBar();
+    // 速く送って、まだ読んでいない絵をまたいだときは、読めしだい選ぶ
+    if (hole) { const w = ensureGal(lo, hi + 1), list = S.gal; if (w) w.then(() => { if (S.galSel === d.sel && S.gal === list) applyDrag(d); }); }
+  }
+  function moveDrag(x, y) {
+    drag.x = x; drag.y = y;
+    const i = galIndexAt(x, y); if (i >= 0 && i !== drag.to) { drag.to = i; applyDrag(drag); }
+  }
+  // 端まで来たら一覧を送る
+  function edgeScroll() {
+    if (!drag) return;
+    const w = $('#galWall'), b = w.getBoundingClientRect(), z = 70, up = b.top + z - drag.y, dn = drag.y - (b.bottom - z), v = up > 0 ? -up : dn > 0 ? dn : 0;
+    if (v) { const s = w.scrollTop; w.scrollTop += Math.sign(v) * (2 + Math.min(1.4, Math.abs(v) / z) * 14); if (w.scrollTop !== s) moveDrag(drag.x, drag.y); }
+    drag.raf = requestAnimationFrame(edgeScroll);
+  }
+  function endDrag() {
+    if (!drag) return;
+    cancelAnimationFrame(drag.raf); drag = null;
+    $$('#galGrid .gal-grid').forEach(dropCells); drawGal();
+  }
+  function markSel() {
+    const sel = S.galSel;
+    $$('#galGrid [data-gi]').forEach(b => { const r = S.gal[+b.dataset.gi], on = !!(sel && r && sel.has(r.id)); b.classList.toggle('sel', on); if (sel) b.setAttribute('aria-pressed', on); else b.removeAttribute('aria-pressed'); });
+  }
+
   let galDelArmed = false;
   function setGalSel(on) { S.galSel = on ? new Set() : null; galDelArmed = false; renderGallery(); }
   async function deleteSelected() {
@@ -1775,10 +1975,7 @@
     galDelArmed = false;
     try {
       const r = await Api.deleteImages(ids);
-      const gone = new Set(ids);
-      S.gal = S.gal.filter(x => !gone.has(x.id)); S.galTotal = Math.max(0, S.galTotal - (r.deleted || 0));
-      setRecent(S.recent.filter(x => !gone.has(x.id)));
-      S.galSel = null; renderGallery();
+      dropFromGal(ids); S.galSel = null; renderGallery(); loadGallery();
       toast(`${r.deleted || 0} 枚を削除しました`);
     } catch (e) { toast('削除できません：' + e.message); renderGallery(); }
   }
@@ -1797,11 +1994,12 @@
   let vList = [], vIdx = 0;
   function openViewer(list, idx) { vList = list; vIdx = idx; renderViewer(); if (!$('#dlgView').open) $('#dlgView').showModal(); }
   function renderViewer() {
-    const r = vList[vIdx]; if (!r) { $('#dlgView').close(); return; }
+    const r = vList[vIdx], more = vList === S.gal ? ensureGal(vIdx - 2, vIdx + 4) : null;
+    if (!r) { if (more) more.then(renderViewer); else $('#dlgView').close(); return; }
     $('#vImgWrap').classList.toggle('hide', !!S.prefs.blur);
     $('#vImg').src = Api.imageUrl(r.file, 'view');
     [vList[vIdx + 1], vList[vIdx - 1]].forEach(n => { if (n) new Image().src = Api.imageUrl(n.file, 'view'); });
-    $('#vPos').textContent = `${vIdx + 1} / ${vList.length}`;
+    $('#vPos').textContent = `${vIdx + 1} / ${vList.length.toLocaleString()}`;
     $('#vPrev').disabled = vIdx <= 0; $('#vNext').disabled = vIdx >= vList.length - 1;
     const fin = [r.hr ? `高解像度化 ×${r.hr.scale}（${r.hr.upscaler}・強さ ${r.hr.denoise}）` : '', r.ad && r.ad.length ? `顔・手の補正（${r.ad.join(', ')}）` : '']
       .filter(Boolean).join('、');
@@ -1813,7 +2011,7 @@
       r.template ? [['ランダム枠', r.template]] : [], [['ポジティブ', r.prompt], ['ネガティブ', r.negative_prompt || '—']]);
     $('#vLine').textContent = [shortModel(r.model), `${r.steps} ステップ`, `CFG ${r.cfg_scale}`, `シード ${r.seed}`].filter(Boolean).join('・');
     const items = r.items && r.items.pos ? r.items.pos : P.parse(r.prompt);
-    $('#vWords').innerHTML = P.ordered(items, S.opt.sort).map(i => `<span class="chip ${P.isLora(i) ? 'lora' : ''}">${esc(P.isLora(i) ? P.loraName(i.t) : P.isGroup(i) ? groupLabel(i.t) : P.jaLabel(i.t) || i.t)}${i.w && P.round(i.w) !== 1 ? `<span class="w">${P.fmtW(i.w)}</span>` : ''}</span>`).join('');
+    $('#vWords').innerHTML = P.ordered(items, S.opt.sort).map(i => `<button class="chip ${P.isLora(i) ? 'lora' : ''}" ${P.isGroup(i) ? 'disabled' : P.isLora(i) ? `data-gk="lora" data-gv="${esc(P.loraName(i.t))}"` : `data-gk="tag" data-gv="${esc(P.norm(i.t))}"`} title="この語で作った絵だけを並べる">${esc(P.isLora(i) ? P.loraName(i.t) : P.isGroup(i) ? groupLabel(i.t) : P.jaLabel(i.t) || i.t)}${i.w && P.round(i.w) !== 1 ? `<span class="w">${P.fmtW(i.w)}</span>` : ''}</button>`).join('');
     $('#vFav').classList.toggle('on', !!r.fav);
     $('#vMeta').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v == null ? '' : v)}</dd>`).join('');
     $('#vSave span').textContent = Api.isAndroid ? '保存' : 'フォルダ';
@@ -1864,9 +2062,7 @@
     if (delArmed !== r.id) { delArmed = r.id; $('#vDelete span').textContent = 'もう一度押す'; return; }
     try {
       await Api.deleteImage(r.id);
-      S.gal = S.gal.filter(x => x.id !== r.id); S.galTotal = Math.max(0, S.galTotal - 1);
-      setRecent(S.recent.filter(x => x.id !== r.id));
-      vList = vList.filter(x => x.id !== r.id);
+      dropFromGal([r.id]);
       if (vIdx >= vList.length) vIdx = vList.length - 1;
       renderGallery();
       toast('削除しました');
@@ -2595,7 +2791,7 @@
   });
 
   // ギャラリー・ビューア
-  // タップで開く（選択中は選ぶ・外す）、長押し・右クリックで選択を始める
+  // タップで開く（選択中は選ぶ・外す）、長押し・右クリックで選択を始める。長押しのまま動かすと、続けて選べる
   function galToggle(i) {
     const r = S.gal[i]; if (!r) return;
     if (!S.galSel) S.galSel = new Set();
@@ -2604,23 +2800,35 @@
   }
   let galLp = null, galLpAt = 0, galSkip = false;
   $('#galGrid').addEventListener('pointerdown', e => {
+    if (drag || !e.isPrimary) return;
     galSkip = false;
     const b = e.target.closest('[data-gi]'); if (!b || e.button > 0) return;
-    clearTimeout(galLp && galLp.timer);
-    galLp = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
-      galLp = null; galLpAt = Date.now(); galSkip = true;
+    galLpCancel();
+    const p = galLp = { i: +b.dataset.gi, x: e.clientX, y: e.clientY, id: e.pointerId, el: b.parentNode, mouse: e.pointerType === 'mouse', timer: setTimeout(() => {
+      galLp = null; galLpAt = Date.now();
       if (navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* 無視 */ }
-      galToggle(+b.dataset.gi);
+      startDrag(p.i, p.x, p.y, p.id, p.el);
     }, 450) };
   });
   const galLpCancel = () => { if (galLp) { clearTimeout(galLp.timer); galLp = null; } };
-  $('#galGrid').addEventListener('pointermove', e => { if (galLp && Math.hypot(e.clientX - galLp.x, e.clientY - galLp.y) > 10) galLpCancel(); });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => $('#galGrid').addEventListener(ev, galLpCancel));
+  $('#galGrid').addEventListener('pointermove', e => {
+    if (drag) { if (e.isPrimary) moveDrag(e.clientX, e.clientY); return; }
+    if (!galLp) return;
+    const p = galLp, dx = Math.abs(e.clientX - p.x), dy = Math.abs(e.clientY - p.y);
+    if (Math.hypot(dx, dy) <= 10) return;
+    galLpCancel();
+    if (p.mouse || (S.galSel && dx > dy)) { startDrag(p.i, p.x, p.y, p.id, p.el); if (drag) moveDrag(e.clientX, e.clientY); }
+  });
+  ['pointerup', 'pointercancel'].forEach(ev => $('#galGrid').addEventListener(ev, e => { if (e.isPrimary) { galLpCancel(); endDrag(); } }));
+  $('#galGrid').addEventListener('pointerleave', galLpCancel);
+  // なぞっている間は、画面が送られないようにする
+  $('#galGrid').addEventListener('touchmove', e => { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
+  $('#galGrid').addEventListener('dragstart', e => e.preventDefault());
   window.addEventListener('scroll', galLpCancel, { passive: true, capture: true });
   $('#galGrid').addEventListener('contextmenu', e => {
     const b = e.target.closest('[data-gi]'); if (!b) return;
     e.preventDefault(); galLpCancel();
-    if (Date.now() - galLpAt > 1000) galToggle(+b.dataset.gi);
+    if (!drag && Date.now() - galLpAt > 1000) galToggle(+b.dataset.gi);
   });
   $('#galGrid').addEventListener('click', e => {
     const b = e.target.closest('[data-gi]'); if (!b) return;
@@ -2628,7 +2836,6 @@
     if (S.galSel) { galToggle(+b.dataset.gi); return; }
     openViewer(S.gal, +b.dataset.gi);
   });
-  $('#galMore').addEventListener('click', () => loadGallery(false));
   $('#vPrev').addEventListener('click', () => { if (vIdx > 0) { vIdx--; resetDel(); renderViewer(); } });
   $('#vNext').addEventListener('click', () => { if (vIdx < vList.length - 1) { vIdx++; resetDel(); renderViewer(); } });
   $('#vReuse').addEventListener('click', () => reuse(vList[vIdx], false));
@@ -2639,10 +2846,13 @@
   $('#vI2i').addEventListener('click', () => startI2i(vList[vIdx]));
   $('#vStyle').addEventListener('click', () => { const r = vList[vIdx]; $('#dlgView').close(); useStyle({ file: r.file }); });
   $('#vInspect').addEventListener('click', () => { const r = vList[vIdx]; $('#dlgView').close(); openImage({ file: r.file }); });
-  $('#galFav').addEventListener('click', () => { S.galFav = !S.galFav; S.galSel = null; loadGallery(true); });
+  $('#galFav').addEventListener('click', () => { S.galFav = !S.galFav; S.galSel = null; renderGalleryBar(); loadGallery(); });
   $('#galSel').addEventListener('click', () => setGalSel(true));
   $('#galSelCancel').addEventListener('click', () => setGalSel(false));
-  $('#galSelAll').addEventListener('click', () => { S.galSel = new Set(S.gal.map(r => r.id)); galDelArmed = false; renderGallery(); });
+  $('#galSelAll').addEventListener('click', async () => {
+    try { S.galSel = new Set((await Api.historyIds(galFilter())).ids); } catch (e) { toast(e.message); return; }
+    galDelArmed = false; renderGallery();
+  });
   $('#galSelDel').addEventListener('click', deleteSelected);
   $('#dlgView').addEventListener('close', resetDel);
   let touchX = null;
@@ -2724,6 +2934,8 @@
     if (open.length) { open[open.length - 1].close(); return true; }
     if (S.edit) { setEdit(false); return true; }
     if (S.galSel && S.view === 'gallery') { setGalSel(false); return true; }
+    if (S.view === 'gallery' && finding()) { closeFind(); return true; }
+    if (S.view === 'gallery' && S.galQ.length) { setGalQ([]); return true; }
     if (S.view === 'gallery') { setView('gen'); return true; }
     if (S.wmode) { S.wmode = false; renderChips(); return true; }
     if (S.cat === 'series' && S.series != null && !S.q && (S.view === 'tags' || !mobile())) { S.series = null; renderHint(); renderPalette(); return true; }

@@ -79,6 +79,11 @@
     return `${b}/api/danbooru/img?u=${encodeURIComponent(u)}${conn.key ? '&k=' + encodeURIComponent(conn.key) : ''}`;
   }
 
+  function filterQs(f) {
+    f = f || {};
+    return (f.fav ? '&fav=1' : '') + (f.q && f.q.length ? '&q=' + encodeURIComponent(JSON.stringify(f.q)) : '');
+  }
+
   window.Api = {
     isAndroid, servedByHost, configured, setConn, normalizeBase, ApiError, imageUrl, catalogImageUrl, danImageUrl,
     get conn() { return Object.assign({}, conn); },
@@ -97,9 +102,16 @@
     jobs: () => req('/api/jobs', { timeout: 10000 }),
     cancelJob: id => req('/api/jobs/' + encodeURIComponent(id), { method: 'DELETE' }),
     interrupt: all => req('/api/interrupt', { method: 'POST', body: { all: !!all } }),
-    history: (offset, limit, fav) => req(`/api/history?offset=${offset}&limit=${limit}${fav ? '&fav=1' : ''}`),
+    // f：絞り込み。{ fav, q: [['tag', 語], ['model', 名前], ['lora', 名前]] }
+    history: (offset, limit, f) => req(`/api/history?offset=${offset}&limit=${limit}${filterQs(f)}`),
+    historyIds: f => req('/api/history/ids?x=1' + filterQs(f)),
+    facets: f => req('/api/history/facets?x=1' + filterQs(f), { timeout: 30000 }),
     deleteImage: id => req('/api/history/' + encodeURIComponent(id), { method: 'DELETE' }),
-    deleteImages: ids => req('/api/history/delete', { method: 'POST', body: { ids } }),
+    deleteImages: async ids => {
+      let deleted = 0;
+      for (let i = 0; i < ids.length; i += 500) deleted += (await req('/api/history/delete', { method: 'POST', body: { ids: ids.slice(i, i + 500) }, timeout: 60000 })).deleted || 0;
+      return { deleted };
+    },
     setFav: (id, fav) => req('/api/history/' + encodeURIComponent(id) + '/fav', { method: 'POST', body: { fav: !!fav } }),
     dict: (name, v) => req(`/api/dict?name=${name}&v=${encodeURIComponent(v || '')}`, { timeout: 60000 }),
     updateDict: () => req('/api/dict/update', { method: 'POST', body: {}, timeout: 120000 }),

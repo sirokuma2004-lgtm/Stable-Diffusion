@@ -53,7 +53,10 @@
     <div class="gal-h"><h2><span id="galTitle">ギャラリー</span><small id="galCount"></small></h2>
       <button class="txt" id="galSelAll" hidden>すべて選択</button>
       <button class="icon-btn star-btn" id="galFav" aria-pressed="false" aria-label="お気に入りだけ表示" title="お気に入りだけ表示"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg></button></div>
-    <div class="gal-wall" id="galWall"><div id="galGrid"></div><div class="gal-foot"><button class="btn" id="galMore" hidden>さらに表示</button></div></div>
+    <div class="gal-f" id="galFindBox"><div class="gal-q"><svg class="i" aria-hidden="true"><use href="#i-find"/></svg><span class="dc" id="galChips"></span><input id="galFind" type="search" autocomplete="off" enterkeyhint="search" aria-label="タグ・モデル・LoRA で絞り込む"></div><button class="txt" id="galFindX">閉じる</button></div>
+    <div class="gal-wall" id="galWall"><div id="galGrid"></div></div>
+    <div class="gal-sug" id="galSug"></div>
+    <div class="gal-scrub" id="galScrub" hidden><b id="galDay"></b><i></i></div>
     <div class="gal-b" id="galBar"><button class="btn" id="galSel">選択</button><button class="btn grow" data-image-open><svg class="i" aria-hidden="true"><use href="#i-img"/></svg>画像から読み取る</button><button class="btn" data-go="gen">戻る<svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button></div>
     <div class="gal-b" id="galSelBar" hidden><button class="btn grow" id="galSelCancel">やめる</button><button class="btn grow danger" id="galSelDel">削除</button></div>
   </section>

@@ -26,6 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import Counter
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -249,21 +250,70 @@ class History:
                     pass
         return out
 
-    def list(self, offset: int, limit: int, fav: bool = False) -> tuple[list[dict], int]:
-        # 履歴の読み込みと、ファイルがあるかの確認は重いので、履歴が変わるまで（最長 30 秒）使い回す
+    @staticmethod
+    def _words(r: dict) -> tuple[set, set]:
+        """その絵を作ったタグ（小文字・空白区切り）と LoRA の名前。ランダム枠は、実際に使われた語だけ"""
+        norm = lambda t: " ".join(str(t).replace("\\", "").replace("_", " ").lower().split())
+        used = {norm(re.sub(r"^[(\[{]+|(?<!\\)[)\]}]+$|:[\d.]+\)*$", "", p.strip())) for p in str(r.get("prompt") or "").split(",")}
+        pos = (r.get("items") or {}).get("pos")
+        if not pos:
+            loras = set(re.findall(r"<lora:([^:>]+)", str(r.get("prompt") or "")))
+            return {w for w in used if w and "<" not in w and w != "break"}, loras
+        words, loras = set(), set()
+        for x in pos:
+            t = str(x.get("t") or "") if isinstance(x, dict) else ""
+            if t.startswith("<lora:"):
+                loras.add(t[6:].rstrip(">").split(":")[0])
+            elif t.startswith("{") and t.endswith("}"):
+                words |= {w for w in map(norm, t[1:-1].split("|")) if w in used}
+            elif t:
+                words.add(norm(t))
+        words.discard("")
+        return words, loras
+
+    def _rows(self) -> list[tuple[dict, set, set]]:
+        """新しい順の全履歴と、その語。読み込みとファイルの確認は重いので、履歴が変わるまで（最長 30 秒）使い回す"""
         try:
-            mt = self.index.stat().st_mtime
+            mt = self.index.stat().st_mtime_ns
         except OSError:
-            return [], 0
-        hit = self._list_cache.get(fav)
+            return []
+        hit = self._list_cache.get("rows")
         if hit and hit[0] == mt and time.time() - hit[1] < 30:
-            items = hit[2]
-        else:
-            with self.lock:
-                items = [r for r in self._read() if (self.cfg.output_dir / r["file"]).exists() and (not fav or r.get("fav"))]
-            items.reverse()
-            self._list_cache[fav] = (mt, time.time(), items)
-        return items[offset:offset + limit], len(items)
+            return hit[2]
+        with self.lock:
+            rows = [(r, *self._words(r)) for r in self._read() if (self.cfg.output_dir / r["file"]).exists()]
+        rows.reverse()
+        self._list_cache["rows"] = (mt, time.time(), rows)
+        return rows
+
+    def find(self, fav: bool = False, q: list | None = None) -> list[tuple[dict, set, set]]:
+        """絞り込み。q は [種類, 値] の並びで、すべてに合う絵を返す。種類は tag・model・lora"""
+        def ok(row):
+            r, words, loras = row
+            return (not fav or r.get("fav")) and all(
+                v in words if k == "tag" else v in loras if k == "lora" else k == "model" and r.get("model") == v for k, v in q or [])
+        return [row for row in self._rows() if ok(row)]
+
+    def list(self, offset: int, limit: int, fav: bool = False, q: list | None = None) -> dict:
+        """一覧の一部と、全体の枚数、日付ごとの枚数（新しい順）"""
+        rows = self.find(fav, q)
+        days: list[list] = []
+        for r, *_ in rows:
+            d = str(r["file"]).split("/")[0]
+            if not days or days[-1][0] != d:
+                days.append([d, 0])
+            days[-1][1] += 1
+        return {"items": [r for r, *_ in rows[offset:offset + limit]], "total": len(rows), "days": days}
+
+    def facets(self, fav: bool = False, q: list | None = None) -> dict:
+        """絞り込みの候補と、その枚数（多い順）"""
+        tags, models, loras = Counter(), Counter(), Counter()
+        for r, w, l in self.find(fav, q):
+            tags.update(w)
+            loras.update(l)
+            if r.get("model"):
+                models[r["model"]] += 1
+        return {"tags": tags.most_common(3000), "models": models.most_common(), "loras": loras.most_common()}
 
     def usage(self) -> dict:
         """これまでの生成で、各タグを使った回数（ポジティブ・ネガティブとも）"""
@@ -1566,6 +1616,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    @staticmethod
+    def gallery_q(q: dict) -> list:
+        """ギャラリーの絞り込み。q=[["tag", "blonde hair"], …] の形"""
+        try:
+            v = json.loads((q.get("q") or ["[]"])[0])
+        except ValueError:
+            return []
+        return [(str(x[0]), str(x[1])) for x in v if isinstance(x, list) and len(x) == 2] if isinstance(v, list) else []
+
     def read_json(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n > 60_000_000:
@@ -1690,8 +1749,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/history" and method == "GET":
             offset = max(0, int((q.get("offset") or ["0"])[0]))
             limit = max(1, min(200, int((q.get("limit") or ["60"])[0])))
-            items, total = app.history.list(offset, limit, bool(q.get("fav")))
-            return self.send_json({"items": items, "total": total})
+            return self.send_json(app.history.list(offset, limit, bool(q.get("fav")), self.gallery_q(q)))
+        if path == "/api/history/ids" and method == "GET":
+            return self.send_json({"ids": [r["id"] for r, *_ in app.history.find(bool(q.get("fav")), self.gallery_q(q))]})
+        if path == "/api/history/facets" and method == "GET":
+            return self.send_json(app.history.facets(bool(q.get("fav")), self.gallery_q(q)))
         if path == "/api/danbooru/search" and method == "GET":
             try:
                 return self.send_json(app.danbooru.search((q.get("q") or [""])[0][:80]))
