@@ -5,7 +5,8 @@
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const mobile = () => matchMedia('(max-width: 1000px)').matches;
+  const mobile = () => matchMedia('(max-width: 899px)').matches;
+  const ic = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const hasJa = s => /[぀-ヿ㐀-鿿]/.test(s);
 
   // ── 保存領域 ──
@@ -37,9 +38,10 @@
     prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
     edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {},
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
-    jobs: load('jobs', []), queue: [], lastResults: [], i2i: load('i2i', null),
-    gal: load('gal', []), galTotal: load('galTotal', 0), galLoaded: false, galFav: false, galSel: null,
-    dictV: '',
+    jobs: load('jobs', []), queue: [], recent: load('recent', []), i2i: load('i2i', null),
+    gal: load('gal', []), galTotal: load('galTotal', 0), galFav: false, galSel: null,
+    dictV: '', view: 'gen',
+    negOpen: load('negOpen', null), tip: load('tip', true),
     pending: load('pending', []), usage: load('usage', {}),
     style: load('style', null), ipa: null,
   };
@@ -51,6 +53,7 @@
   if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
   fixLib();
   if (!Array.isArray(S.pending)) S.pending = [];
+  if (!Array.isArray(S.recent)) S.recent = [];
   P.setHidden(S.lib.hidden);
   P.setArtists(S.lib.artists);
   let CATS = P.setCustomCats(S.lib.cats);
@@ -108,11 +111,28 @@
     $('#toastMsg').textContent = msg; $('#toastMsg').hidden = !msg;
     toastFn = act ? act.fn : null;
     b.hidden = !act; b.textContent = act ? act.label : '';
+    liftToast();
     t.classList.toggle('has-act', !!act); t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.classList.remove('show', 'has-act'); toastFn = null; }, act ? Math.max(ms, 5000) : ms);
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, act ? Math.max(ms, 5000) : ms);
+  }
+  // ダイアログの外にあるものは、開いている間は隠れて押せない。いちばん手前のダイアログの中へ移して、その上に出す
+  function liftToast() {
+    const t = $('#toast');
+    (dialogs.filter(d => d.open).pop() || document.body).append(t);
+    if (t.showPopover) try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch (e) { /* 使えない環境ではそのまま出す */ }
+  }
+  const dialogs = [];  // 開いた順
+  $$('dialog').forEach(d => {
+    const show = d.showModal;
+    d.showModal = function () { show.call(d); const i = dialogs.indexOf(d); if (i >= 0) dialogs.splice(i, 1); dialogs.push(d); };
+    d.addEventListener('close', () => { if (d.contains($('#toast')) && $('#toast').classList.contains('show')) liftToast(); });
+  });
+  function hideToast() {
+    const t = $('#toast'); t.classList.remove('show'); toastFn = null;
+    toastTimer = setTimeout(() => { t.classList.remove('has-act'); if (t.hidePopover) try { t.hidePopover(); } catch (e) { /* 無視 */ } }, 200);
   }
   $('#toastAct').addEventListener('click', () => {
-    const fn = toastFn; toastFn = null; $('#toast').classList.remove('show', 'has-act'); clearTimeout(toastTimer);
+    const fn = toastFn; clearTimeout(toastTimer); hideToast();
     if (fn) fn();
   });
 
@@ -153,12 +173,13 @@
     $('#hiddenTags').innerHTML = list.length
       ? list.map(t => { const ja = P.jaLabel(t); return `<span class="hidtag"><span>${esc(ja || t)}${ja ? ` <small>${esc(t)}</small>` : ''}</span><button class="btn sm" data-unhide="${esc(t)}">戻す</button></span>`; }).join('')
         + (list.length > 1 ? `<button class="btn sm" data-unhide-all>すべて戻す</button>` : '')
-      : '<p class="note">ありません。タグの一覧で「整理」を押してから、要らないタグを押すと消せます。</p>';
+      : '<p class="note">ありません。タグの一覧の「…」で「整理する」をオンにしてから、要らないタグを押すと消せます。</p>';
   }
   function setEdit(on) {
     S.edit = !!on;
     $('#editToggle').setAttribute('aria-pressed', String(S.edit));
     $('.palette').classList.toggle('editing', S.edit);
+    if (S.edit) { $('#dlgList').close(); if (mobile()) setView('tags'); }
     renderHint();
   }
 
@@ -175,18 +196,17 @@
   if (S.cat === 'recent') S.cat = 'fav';
 
   // ── 画面切り替え ──
+  // gen：絵が中心の画面 ／ tags：タグを選ぶ画面（横に広い画面では gen と同じ） ／ gallery
   function setView(v) {
-    if (v === 'gen' && !mobile()) v = 'tags';
+    if (v === 'tags' && !mobile()) v = 'gen';
     S.view = v;
     $('#app').dataset.view = v;
-    closeSheet();
-    $$('.bottomnav button').forEach(b => b.classList.toggle('on', b.dataset.go === v));
-    $('#tnCreate').classList.toggle('on', v !== 'gallery');
-    $('#tnGallery').classList.toggle('on', v === 'gallery');
-    if (v === 'gallery') { if (!S.galLoaded && S.gal.length) renderGallery(); loadGallery(true); }
+    const open = v === 'tags', b = $('#btnTags');
+    b.dataset.go = open ? 'gen' : 'tags';
+    b.innerHTML = open ? ic('down') + '<span>閉じる</span>' : ic('tag') + '<span>タグ</span>';
+    if (open) $('#roll').scrollLeft = 0;
+    if (v === 'gallery') { renderGallery(); loadGallery(true); }
   }
-  function openSheet() { $('#app').classList.add('sheet'); }
-  function closeSheet() { $('#app').classList.remove('sheet'); }
 
   // ── カテゴリ ──
   function countIn(catId) {
@@ -200,12 +220,12 @@
   }
   function renderCats() {
     const on = id => (id === S.cat && !S.q.trim() ? 'on' : '');
-    let html = `<button class="cat fav ${on('fav')}" data-cat="fav">★ お気に入り<span class="n">${S.lib.favs.length || ''}</span></button>`;
+    let html = `<button class="cat fav ${on('fav')}" data-cat="fav">お気に入り</button>`;
     html += visibleCats().map(c => {
       const n = countIn(c.id);
-      return `<button class="cat ${on(c.id)} ${c.negative ? 'neg-cat' : ''}" data-cat="${esc(c.id)}">${esc(c.name)}<span class="n">${n || ''}</span></button>`;
+      return `<button class="cat ${on(c.id)} ${c.negative ? 'neg-cat' : ''}" data-cat="${esc(c.id)}">${esc(c.name)}${n ? `<span class="n">${n}</span>` : ''}</button>`;
     }).join('');
-    $('#cats').innerHTML = html;
+    if ($('#cats').dataset.h !== html) { $('#cats').dataset.h = html; $('#cats').innerHTML = html; }
   }
 
   // ── よく使うタグを上に ──
@@ -236,29 +256,21 @@
   const group = (title, inner, sub) => `<div class="group"><h3>${esc(title)}${sub ? ` <small>${esc(sub)}</small>` : ''}</h3><div class="tags">${inner}</div></div>`;
   const okTag = (en, x) => !P.isHidden(en) && (S.prefs.adult || !(x || (P.lookup(en) || {}).adult));
 
+  // 一覧の上のひとこと。整理中・ネガティブのカテゴリのほかは、最初の1回だけ操作を伝える
   function renderHint() {
-    const q = S.q.trim();
-    const neg = !q && catOf(S.cat) && catOf(S.cat).negative;
-    const touch = matchMedia('(pointer: coarse)').matches;
-    if (S.edit) {
-      $('#hint').innerHTML = `<span><b class="ed">整理中</b>：${touch ? 'タップ' : 'クリック'}したタグを${S.cat === 'fav' && !S.q.trim() ? 'お気に入りから外します' : '消します'}</span><span>終わったら「整理」をもう一度押してください</span>`;
-      return;
-    }
-    if (!q && S.cat === 'series' && S.series == null) {
-      $('#hint').innerHTML = '<span>「›」の付いた作品は、押すとキャラクターと衣装が出ます</span><span>作品名のタグは開いた画面で選べます</span>';
-      return;
-    }
-    $('#hint').innerHTML = neg
-      ? `<span>このカテゴリのタグは <b class="ng">ネガティブ</b> に入ります</span>`
-      : touch ? `<span>タップ：<b class="ps">ポジティブ</b>（もう一度で外す）</span><span>長押し：<b class="ng">ネガティブ</b>・お気に入り・直す・消す</span>`
-        : `<span>クリック：<b class="ps">ポジティブ</b>（もう一度で外す）</span><span>右クリック：<b class="ng">ネガティブ</b>・お気に入り・直す・消す</span>`;
+    const el = $('#hint'), q = S.q.trim(), touch = matchMedia('(pointer: coarse)').matches;
+    let h = '';
+    if (S.edit) h = `<span><b class="ed">整理中</b>：${touch ? 'タップ' : 'クリック'}したタグを${S.cat === 'fav' && !q ? 'お気に入りから外します' : '消します'}</span><button class="txt" data-editend>終わる</button>`;
+    else if (!q && catOf(S.cat) && catOf(S.cat).negative) h = '<span>このカテゴリのタグは<b class="ng">ネガティブ</b>に入ります</span>';
+    else if (S.tip) h = `<span>${touch ? '長押し' : '右クリック'}すると、ネガティブに入れる・直す・消すが選べます</span><button class="txt" data-tipend>わかった</button>`;
+    el.innerHTML = h; el.hidden = !h;
   }
 
   // お気に入りのタグ。カテゴリの並び順でまとめる
   const favCat = t => (P.lookup(t) || {}).cat || 'other';
   function renderFavs() {
     const list = S.lib.favs.filter(t => okTag(t));
-    if (!list.length) return '<p class="empty">お気に入りのタグはまだありません。<br>タグを長押し（PCは右クリック）して「☆ お気に入りに入れる」を押すと、ここに並びます。</p>';
+    if (!list.length) return '<p class="empty">お気に入りのタグはまだありません。<br>タグを長押し（PCは右クリック）して「お気に入りに入れる」を押すと、ここに並びます。</p>';
     const order = visibleCats().map(c => c.id), by = new Map();
     byUse(list).forEach(t => { const c = favCat(t); if (!by.has(c)) by.set(c, []); by.get(c).push(t); });
     return Array.from(by.keys()).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999))
@@ -303,7 +315,7 @@
     const order = subs.filter(x => by.has(x)).concat([...by.keys()].filter(x => !subs.includes(x)).sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1)));
     // 小分けへ移動するボタン。1〜2画面で見渡せる語数なら出さない
     let h = all.length <= 40 ? '' : `<div class="subnav">${order.map((x, i) =>
-      `<button class="subj" data-subjump="${i}">${esc(x || 'その他')}<small>${by.get(x).length}</small></button>`).join('')}</div>`;
+      `<button class="subj" data-subjump="${i}">${esc(x || 'その他')}</button>`).join('')}</div>`;
     order.forEach((x, i) => {
       const list = by.get(x), key = c.id + ':' + x, n = S.dictShown[key] || SUB_PAGE;
       h += `<div class="subg" data-subg="${i}">${group(x || 'その他', list.slice(0, n).map(e => tagBtn(e.t, e.ja, { own: e.own })).join(''), `${list.length} 語`)}`
@@ -435,6 +447,19 @@
     DAN.busy = false;
     if (S.q.trim() === q) renderPalette();
   }
+  // 今見えている小分けに印を付ける
+  function markSub() {
+    const pal = $('#palette'), nav = pal.querySelector('.subnav'); if (!nav) return;
+    let cur = 0;
+    pal.querySelectorAll('.subg').forEach((g, i) => { if (g.offsetTop - nav.offsetHeight - 24 <= pal.scrollTop) cur = i; });
+    if (pal.scrollTop && pal.scrollTop + pal.clientHeight >= pal.scrollHeight - 2) cur = subGoal != null ? subGoal : cur;
+    if (nav.dataset.cur === String(cur)) return;
+    nav.dataset.cur = cur;
+    nav.querySelectorAll('.subj').forEach((b, i) => b.classList.toggle('on', i === cur));
+    const b = nav.children[cur];
+    if (b.offsetLeft < nav.scrollLeft + 12 || b.offsetLeft + b.offsetWidth > nav.scrollLeft + nav.clientWidth - 12) nav.scrollTo({ left: b.offsetLeft - 40, behavior: 'smooth' });
+  }
+  let subGoal = null;  // 押して移動した小分け。最後のほうの小分けは先頭まで動かせないので、押したものを優先する
   // 選択状態だけを付け直す（並べ直さないので、スクロール位置が保たれる）
   function markPalette() {
     const pm = new Map(S.pos.map(i => [i.t, i])), nm = new Map(S.neg.map(i => [i.t, i]));
@@ -445,6 +470,7 @@
       if (it && P.round(it.w) !== 1) { if (!wb) { wb = document.createElement('span'); wb.className = 'wb'; b.appendChild(wb); } wb.textContent = P.fmtW(it.w); }
       else if (wb) wb.remove();
     });
+    markSub();
   }
 
   // ── 選択中のタグ ──
@@ -487,10 +513,12 @@
     if (P.dictState !== 'ready' || P.isLora(it) || P.isGroup(it) || P.lookup(it.t)) return false;
     const k = P.norm(it.t);
     if (NEGSETS.some(x => x.neg.some(t => P.norm(t) === k))) return false;
+    if (NEG_KNOWN.has(k)) return false;
     return !S.pos.some(x => P.isLora(x) && P.norm(catEntry('l', P.loraName(x.t)).trig || '') === k);
   }
   const unknownTags = () => Array.from(new Set(S.pos.concat(S.neg).filter(isUnknown).map(i => i.t)));
   const groupLabel = t => P.groupOpts(t).map(x => P.jaLabel(x) || x).join(' / ');
+  let clashing = new Set();  // 食い違っているタグ
   function chipHtml(it, type, drag) {
     const lora = P.isLora(it), grp = P.isGroup(it), no = isUnknown(it);
     const ja = lora || grp ? '' : P.jaLabel(it.t);
@@ -503,50 +531,63 @@
         + `<button class="wd" data-wd="-1" aria-label="弱く">−</button><span class="t">${esc(label)}</span>${sub}`
         + `<span class="w">${P.fmtW(it.w)}</span><button class="wd" data-wd="1" aria-label="強く">＋</button></span>`;
     }
-    return `<button class="chip ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''} ${grp ? 'grp' : ''} ${no ? 'no' : ''}" data-t="${esc(it.t)}" data-type="${type}"${drag && FINE ? ' draggable="true"' : ''} title="${esc(lora ? 'LoRA ' + label : grp ? 'ランダム枠：' + it.t : it.t)}">${grp ? '<span class="dice" aria-label="ランダム枠">🎲</span>' : ''}${no ? '<span class="q" aria-label="辞書に無いタグ">?</span>' : ''}<span class="t">${esc(label)}</span>${sub}${w ? `<span class="w">${w}</span>` : ''}</button>`;
+    return `<button class="chip ${type === 'neg' ? 'neg' : ''} ${lora ? 'lora' : ''} ${grp ? 'grp' : ''} ${no ? 'no' : ''} ${clashing.has(it.t) ? 'clash' : ''}" data-t="${esc(it.t)}" data-type="${type}"${drag && FINE ? ' draggable="true"' : ''} title="${esc(lora ? 'LoRA ' + label : grp ? 'ランダム枠：' + it.t : it.t)}">${grp ? '<span class="dice" aria-label="ランダム枠">🎲</span>' : ''}${no ? '<span class="qm" aria-label="辞書に無いタグ">?</span>' : ''}<span class="t">${esc(label)}</span>${sub}${w ? `<span class="w">${w}</span>` : ''}</button>`;
   }
   const buildPos = () => P.build(S.pos, S.opt);
   const buildNeg = () => P.build(S.neg, Object.assign({}, S.opt, { brk: false }));
+  const negOpen = () => (S.negOpen == null ? !mobile() : S.negOpen);
+  // 参照している絵（画風・元の画像）。押すと強さを変えられる
+  function refsHtml() {
+    const chip = (k, src, name, w) => `<button class="chip ref" data-ref="${k}"><img src="${esc(src)}" alt="">${name}<span class="w">${P.fmtW(w)}</span></button>`;
+    return (S.style ? chip('style', S.style.file ? Api.imageUrl(S.style.file, true) : S.style.image, '画風', S.style.weight) : '')
+      + (S.i2i ? chip('i2i', Api.imageUrl(S.i2i.file, true), '元の画像', S.i2i.denoise) : '');
+  }
+  function renderRefs() { const h = refsHtml(), el = $('#refs'); if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } }
   function renderChips() {
-    const pos = P.ordered(S.pos, S.opt.sort), neg = P.ordered(S.neg, S.opt.sort);
+    const pos = P.ordered(S.pos, S.opt.sort), neg = P.ordered(S.neg, S.opt.sort), open = negOpen();
+    const box = $('#words'), top = box.scrollTop;
     $('#chipsP').innerHTML = pos.length ? pos.map(i => chipHtml(i, 'pos', true)).join('') : '<span class="empty">タグを押すと、ここに並びます</span>';
-    $('#chipsN').innerHTML = neg.length ? neg.map(i => chipHtml(i, 'neg', true)).join('') : '<span class="empty">ネガティブのタグはまだありません</span>';
-    $('#trayMini').innerHTML = pos.map(i => chipHtml(i, 'pos')).concat(neg.map(i => chipHtml(i, 'neg'))).join('') || '<span class="empty">タグを押すと、ここに並びます</span>';
+    $('#chipsN').innerHTML = open ? neg.map(i => chipHtml(i, 'neg', true)).join('') : '';
+    $('#negFold').hidden = !neg.length;
+    $('#negFold').textContent = `ネガティブ ${neg.length} ${open ? '▴' : '▾'}`;
+    $('#negFold').setAttribute('aria-expanded', String(open));
+    renderRefs(); box.scrollTop = top;
     const un = unknownTags().length;
     $$('[data-unknown]').forEach(b => { b.hidden = !un; b.textContent = `未登録 ${un}`; });
-    $('#trayCount').textContent = `${S.pos.length} タグ` + (S.neg.length ? ` ／ ネガ ${S.neg.length}` : '');
-    $('#genSummary').innerHTML = pos.length
-      ? pos.map(i => chipHtml(i, 'pos')).join('') + (neg.length ? `<span class="tok">ネガティブ ${neg.length} 個</span>` : '')
-      : '<span class="empty">プロンプトが空です。「タグ」から選んでください。</span>';
+    $('#composer').classList.toggle('wmode', !!S.wmode);
+    $('.wdone').hidden = !S.wmode;
   }
   function renderOut() {
-    [['P', buildPos()], ['N', buildNeg()]].forEach(([k, s]) => {
+    const n = [['P', buildPos()], ['N', buildNeg()]].map(([k, s]) => {
       $('#out' + k).textContent = s || '—';
-      const n = P.estimateTokens(s), el = $('#tok' + k);
-      el.textContent = `約 ${n} トークン`;
+      const c = P.estimateTokens(s), el = $('#tok' + k);
+      el.textContent = `約 ${c} トークン`;
       el.title = '75 トークンごとに区切って処理されます（目安）';
-      el.classList.toggle('over', n > 75);
-      if (k === 'P') $('#trayTok').textContent = `約 ${n} トークン`;
+      el.classList.toggle('over', c > 75);
+      return c;
     });
+    $('#posCount').textContent = `${S.pos.length} 語`;
+    $('#tokAll').textContent = `ポジティブ ${S.pos.length} 語・約 ${n[0]} トークン／ネガティブ ${S.neg.length} 語`;
   }
   function renderPrompt() {
     const na = P.takeNewArtists();
     if (na.length) { S.lib.artists = Array.from(new Set(S.lib.artists.concat(na))); libChanged(); }
     trackUndo();
-    renderCats(); markPalette(); renderChips(); renderOut(); renderGen(); persistPrompt();
-    renderWarn(); syncUndo(); renderNegsets();
+    renderWarn(); renderCats(); markPalette(); renderChips(); renderOut(); renderGen(); persistPrompt();
+    syncUndo(); renderNegsets();
   }
 
   // 食い違うタグの組み合わせ
   function renderWarn() {
     const lbl = t => `「${P.jaLabel(t) || t}」`;
-    const msgs = P.conflicts(S.pos, S.neg).map(c => (c.kind === 'posneg'
+    const cs = P.conflicts(S.pos, S.neg);
+    clashing = new Set(cs.flatMap(c => c.tags));
+    const msgs = cs.map(c => esc(c.kind === 'posneg'
       ? `${lbl(c.tags[0])}がポジティブとネガティブの両方に入っています`
-      : `${c.tags.map(lbl).join('と')}が同時に入っています`));
-    $$('[data-warn]').forEach(el => {
-      el.hidden = !msgs.length;
-      el.innerHTML = msgs.map(m => `<div>⚠ ${esc(m)}</div>`).join('');
-    });
+      : `${c.tags.map(lbl).join('と')}が同時に入っています`)).map(m => `<div>${m}</div>`);
+    // 画風の参照の準備ができていないときは、ここから準備の画面を開ける
+    if (S.style && ipaNoteHtml()) msgs.unshift(`<button data-ref="style">${S.ipa.download && S.ipa.download.running ? '画風の参照を準備しています…' : '画風の参照には準備が必要です'}</button>`);
+    $$('[data-warn]').forEach(el => { el.hidden = !msgs.length; el.innerHTML = msgs.join(''); });
   }
 
   // 並べ替え：表示順で隣と入れ替える。「最適な順序」がオンだとカテゴリをまたげない
@@ -616,25 +657,40 @@
   }
 
   // ── プリセット ──
+  // 絵は、同じタグで作ったいちばん新しい絵を使う
+  function presetPic(p) {
+    if (p.img) return p.img;
+    const want = new Set(p.pos.map(x => P.norm(typeof x === 'string' ? x : x.t)));
+    let best = '', score = .6;
+    S.gal.concat(S.recent).forEach(r => {
+      const have = r.items && r.items.pos ? r.items.pos.map(x => P.norm(x.t)) : []; if (!have.length) return;
+      const n = have.filter(t => want.has(t)).length, v = n / (want.size + have.length - n);
+      if (v > score) { score = v; best = r.file; }
+    });
+    return best;
+  }
   function renderPresets() {
-    const u = S.lib.presets.map(p => `<span class="pchip user" data-upreset="${esc(p.id)}" role="button" tabindex="0">${esc(p.name)}<span class="x" data-delpreset="${esc(p.id)}" role="button" aria-label="${esc(p.name)} を削除">✕</span></span>`);
-    $('#presets').innerHTML = (u.length ? '<span class="ns-l">プリセット</span>' : '') + u.join('') + '<button class="pchip" id="presetSave">＋ 今の内容をプリセットに保存</button><button class="pchip" id="clearAll">すべて消去</button>';
+    if (!$('#dlgPresets').open) return;
+    $('#presets').innerHTML = S.lib.presets.map(p => {
+      const f = presetPic(p);
+      return `<div class="card"><button data-upreset="${esc(p.id)}"><span class="im">${f ? `<img src="${esc(Api.imageUrl(f, true))}" alt="" loading="lazy">` : `<i>${esc(p.name.slice(0, 1))}</i>`}</span><b>${esc(p.name)}</b><small>${p.pos.length} 語</small></button><button class="del" data-delpreset="${esc(p.id)}" aria-label="${esc(p.name)} を削除">${ic('x')}</button></div>`;
+    }).join('') || '<p class="empty">プリセットはまだありません。</p>';
   }
   function applyPreset(pos, neg, name) {
     S.pos = pos.map(x => (typeof x === 'string' ? { t: x, w: 1 } : Object.assign({}, x)));
     S.neg = neg.map(x => (typeof x === 'string' ? { t: x, w: 1 } : Object.assign({}, x)));
     renderPrompt();
-    toast(`「${name}」を読み込みました`);
+    toast(`「${name}」を読み込みました`, 5000, { label: '元に戻す', fn: undo });
   }
 
   // ── ネガティブのセット ──
   const NEG_BASE = ['worst quality', 'low quality', 'lowres', 'bad anatomy', 'bad hands', 'extra fingers', 'missing fingers', 'text', 'watermark', 'signature', 'jpeg artifacts'];
   const NEGSETS = [
     { id: 'n-basic', name: '基本', neg: NEG_BASE },
-    { id: 'n-adult', name: '成人向け', neg: ['loli', 'child', 'chibi'].concat(NEG_BASE) },
     { id: 'n-real', name: '実写用', neg: ['worst quality', 'low quality', 'lowres', 'anime', 'cartoon', 'illustration', 'drawing', 'painting', '3d render', 'cgi', 'bad anatomy', 'bad hands', 'deformed', 'extra fingers', 'text', 'watermark'] },
-    { id: 'n-pony', name: 'Pony用', neg: ['score_6', 'score_5', 'score_4'].concat(NEG_BASE) },
   ];
+  // 以前用意していたセットの語。プロンプトに残っていても「未登録」にはしない
+  const NEG_KNOWN = new Set(['loli', 'child', 'chibi', 'score_6', 'score_5', 'score_4'].map(P.norm));
   const negsetById = id => NEGSETS.concat(S.lib.negsets).find(x => x.id === id);
   const negItems = list => list.map(x => (typeof x === 'string' ? { t: x, w: 1 } : Object.assign({}, x)));
   const negKey = list => negItems(list).map(i => P.norm(i.t) + ':' + P.round(i.w)).sort().join('|');
@@ -642,8 +698,7 @@
   function renderNegsets() {
     const el = $('#negsets'); if (!el) return;
     const chip = (x, user) => `<span class="pchip ${user ? 'user' : ''} ${sameNeg(x.neg) ? 'on' : ''}" data-negset="${esc(x.id)}" role="button" tabindex="0" title="${esc(negItems(x.neg).map(i => i.t).join(', '))}">${esc(x.name)}${user ? `<span class="x" data-delneg="${esc(x.id)}" role="button" aria-label="${esc(x.name)} を削除">✕</span>` : ''}</span>`;
-    el.innerHTML = '<span class="ns-l">セット</span>' + NEGSETS.map(x => chip(x, false)).join('') + S.lib.negsets.map(x => chip(x, true)).join('')
-      + '<button class="pchip" id="negSave">＋ 今のネガを保存</button>';
+    el.innerHTML = NEGSETS.map(x => chip(x, false)).join('') + S.lib.negsets.map(x => chip(x, true)).join('');
   }
   function applyNegset(x, quiet) {
     S.neg = negItems(x.neg);
@@ -908,7 +963,7 @@
     $('#tagFav').hidden = lora || grp;
     $('#tagArtist').hidden = lora || grp;
     $('#tagArtist').textContent = P.isArtist(t) ? '作家タグとして扱うのをやめる' : '作家（絵師）タグとして扱う';
-    $('#tagFav').textContent = S.lib.favs.includes(t) ? '★ お気に入りから外す' : '☆ お気に入りに入れる';
+    $('#tagFav').textContent = S.lib.favs.includes(t) ? 'お気に入りから外す' : 'お気に入りに入れる';
     $('#tagGroup').textContent = grp ? 'ランダム枠の候補を編集' : 'ランダム枠にする（1枚ごとに候補から1つを選ぶ）';
     const disp = fresh ? [] : P.ordered(S[type], S.opt.sort), di = disp.findIndex(x => x.t === t);
     $('#tagMove').hidden = disp.length < 2;
@@ -948,8 +1003,8 @@
   });
   $('#tagFav').addEventListener('click', () => {
     const on = toggleTagFav(tagCtx.t);
-    $('#tagFav').textContent = on ? '★ お気に入りから外す' : '☆ お気に入りに入れる';
-    toast(on ? 'お気に入りに入れました（タグ一覧の「★ お気に入り」に並びます）' : 'お気に入りから外しました');
+    $('#tagFav').textContent = on ? 'お気に入りから外す' : 'お気に入りに入れる';
+    toast(on ? 'お気に入りに入れました（一覧のいちばん上の「お気に入り」に並びます）' : 'お気に入りから外しました');
   });
   $('#tagArtist').addEventListener('click', () => {
     const on = !P.isArtist(tagCtx.t);
@@ -1032,16 +1087,11 @@
     ta.remove();
     return ok;
   }
-  async function copyPrompt(which) {
-    const s = which === 'pos' ? buildPos() : buildNeg();
-    if (!s) { toast('コピーするタグがありません'); return; }
-    toast(await copyText(s) ? (which === 'pos' ? 'ポジティブをコピーしました' : 'ネガティブをコピーしました') : 'コピーできませんでした。出力欄を長押しして選択してください');
-  }
-
   // ── 接続 ──
   function setConnPill(state, text) {
     $('#connDot').className = 'dot ' + state;
     $('#connText').textContent = text;
+    $('#btnSettings').title = '接続と設定（' + text + '）';
   }
   let offlineMsg = null;
   function showOffline(msg) {
@@ -1054,15 +1104,15 @@
   }
   function syncGenButtons() {
     const act = activeJobs(), running = act.some(j => j.state === 'running');
-    $$('[data-generate]').forEach(b => { b.disabled = false; b.textContent = offlineMsg ? 'あとで送る' : act.length ? '予約する' : '生成する'; b.title = offlineMsg ? 'この端末に予約しておき、ホストにつながったら送ります' : ''; });
+    $$('[data-generate]').forEach(b => { b.disabled = false; b.querySelector('b').textContent = offlineMsg ? 'あとで送る' : act.length ? '予約する' : '生成する'; b.title = offlineMsg ? 'この端末に予約しておき、ホストにつながったら送ります' : ''; });
     $$('[data-stop]').forEach(b => { b.hidden = !running; });
-    $('#bnGen').hidden = !act.length;
+    syncCap();
   }
   async function connect() {
     if (!Api.configured()) {
       S.online = false;
       setConnPill('', '接続先が未設定');
-      showOffline('ホストPCの接続先が設定されていません。プロンプトの作成とコピーは今のまま使えます。');
+      showOffline('ホストPCの接続先が設定されていません。プロンプトは今のまま作れます。');
       return;
     }
     const wasOnline = S.online;
@@ -1081,8 +1131,7 @@
       }
       if (!wasOnline) {
         syncLibrary();
-        poll(); syncDict();
-        if (S.view === 'gallery') loadGallery(true);
+        poll(); syncDict(); loadGallery(true);
       }
     } catch (e) {
       S.online = false;
@@ -1106,43 +1155,74 @@
     if (cur && !l.includes(cur)) l.unshift(cur);
     return l.map(v => `<option ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
   }
-  function genMainHtml(dock) {
-    const info = S.info || {};
-    const models = info.models || [];
+  function fixModel() {
+    const info = S.info || {}, models = info.models || [];
     if (!S.gen.model || (models.length && !models.includes(S.gen.model))) S.gen.model = info.current_model || models[0] || S.gen.model;
-    const g = S.gen, [w, h] = curSize();
-    const loras = S.pos.filter(P.isLora);
-    const model = modelCardHtml(dock);
-    const lora = dock
-      ? `<button class="btn sm" data-act="lora">LoRA${loras.length ? ` ${loras.length} 個` : ' を追加'}</button>`
-      : `<div class="field"><div class="lab">LoRA</div><div class="lora-row">${loras.map(i => chipHtml(i, 'pos')).join('')}<button class="btn sm" data-act="lora">＋ LoRA</button></div></div>`;
+  }
+  function sizeHtml() {
+    const g = S.gen, [w, h] = curSize(), tbl = SIZE_TABLE[curBase()] || SIZE_TABLE[512];
+    if (S.i2i) return `<div class="field"><div class="lab">サイズ<span class="size-t">${S.i2i.w}×${S.i2i.h}（元の画像と同じ）</span></div></div>`;
     const asp = ASPECTS.map(a => {
-      const [aw, ah] = a.split(':').map(Number), k = 14 / Math.max(aw, ah);
-      return `<button class="asp ${g.aspect === a ? 'on' : ''}" data-asp="${a}" title="${(SIZE_TABLE[curBase()] || SIZE_TABLE[512])[a].join('×')}"><i style="width:${Math.round(aw * k)}px;height:${Math.round(ah * k)}px"></i>${a}</button>`;
+      const [aw, ah] = a.split(':').map(Number), k = 20 / Math.max(aw, ah);
+      return `<button class="asp ${g.aspect === a ? 'on' : ''}" data-asp="${a}" aria-pressed="${g.aspect === a}" title="${tbl[a].join('×')}"><i style="width:${Math.round(aw * k)}px;height:${Math.round(ah * k)}px"></i>${a}</button>`;
     }).join('');
-    const aspects = S.i2i
-      ? `<div class="field"><div class="lab">サイズ<span class="size-t">${S.i2i.w}×${S.i2i.h}（元の画像と同じ）</span></div></div>`
-      : `<div class="field"><div class="lab">縦横比<span class="size-t">${w}×${h}${hrOn() ? ` → ${hrSize(w)}×${hrSize(h)}` : ''}</span></div><div class="aspects">${asp}</div></div>`;
-    const count = `<div class="field"><label>枚数</label><div class="seg">${COUNTS.map(n => `<button data-n="${n}" class="${g.batch === n ? 'on' : ''}">${n}</button>`).join('')}</div></div>`;
-    const tg = (k, on, label, title) => `<button class="tgl ${on ? 'on' : ''}" data-tg="${k}" aria-pressed="${on}" title="${esc(title)}">${esc(label)}</button>`;
-    const finish = `<div class="field"><div class="lab">仕上げ</div><div class="tgls">`
-      + tg('hr', hrOn(), hrOn() ? `高解像度化 ×${g.hrScale}` : '高解像度化', S.i2i ? '画像から作り直すときは使えません' : '小さく描いてから拡大し、細部を描き直します（Hires.fix）')
-      + tg('ad', g.ad, '顔・手の補正', '顔や手を見つけて描き直します（ADetailer）')
-      + tg('seed', g.seed >= 0, g.seed >= 0 ? `シード固定 ${g.seed}` : 'シード固定', 'シードを固定すると、タグを1つ変えたときの違いを比べられます')
-      + `</div></div>`;
-    return styleHtml(dock) + i2iHtml(dock) + model + lora + aspects + count + finish;
+    return `<div class="field"><div class="lab">縦横比<span class="size-t">${w}×${h}${hrOn() ? ` → ${hrSize(w)}×${hrSize(h)}` : ''}</span></div><div class="aspects">${asp}</div></div>`;
+  }
+  const countHtml = () => `<div class="field"><div class="lab">枚数</div><div class="seg">${COUNTS.map(n => `<button data-n="${n}" class="${S.gen.batch === n ? 'on' : ''}" aria-pressed="${S.gen.batch === n}">${n}</button>`).join('')}</div></div>`;
+  function finishHtml() {
+    const g = S.gen, sw = (k, on, label, sub) => `<button class="sw" data-tg="${k}" aria-pressed="${on}"><span>${esc(label)}<small>${esc(sub)}</small></span></button>`;
+    return `<div class="field"><div class="lab">仕上げ</div><div>`
+      + sw('hr', hrOn(), hrOn() ? `高解像度化 ×${g.hrScale}` : '高解像度化', S.i2i ? '画像から作り直すときは使えません' : '小さく描いてから拡大し、細部を描き直します')
+      + sw('ad', g.ad, '顔・手の補正', '顔や手を見つけて描き直します')
+      + sw('seed', g.seed >= 0, g.seed >= 0 ? `シード固定 ${g.seed}` : 'シード固定', 'タグを替えたときの違いを比べられます') + '</div></div>';
+  }
+  const finishText = () => [hrOn() && '高解像度化', S.gen.ad && '顔・手の補正', S.gen.seed >= 0 && 'シード固定'].filter(Boolean).join('・');
+  // モデル・LoRA は、作例の絵を横に並べて選ぶ。説明の書き換えや検索は「一覧」から
+  const cardHtml = (kind, name, o) => {
+    const e = catEntry(kind, name), label = kind === 'm' ? shortModel(name) : name;
+    return `<div class="card ${o.on ? 'on' : ''} ${o.dim ? 'dim' : ''}"><button ${o.attr}="${esc(name)}" aria-pressed="${!!o.on}" title="${esc(label)}"><span class="im">${thumbImg(e, label)}</span><b>${esc(label)}</b><small>${esc(o.note || lineOf(kind, name) || '')}</small></button></div>`;
+  };
+  // 使っているものを先頭に置く。並べ直すのは画面を開いたときだけ（選んだカードがその場で動かないように）
+  const cardTop = { m: '', l: new Set() };
+  function modelCards() {
+    const list = ((S.info && S.info.models) || []).slice(), cur = S.gen.model;
+    if (cur && !list.includes(cur)) list.unshift(cur);
+    return list.sort((a, b) => (b === cardTop.m) - (a === cardTop.m)).map(m => cardHtml('m', m, { on: m === cur, attr: 'data-model' })).join('') || '<p class="note">ホストPCに接続すると選べます。</p>';
+  }
+  function loraCards() {
+    if (!S.loras) return `<p class="note">${S.online ? '読み込み中…' : 'ホストPCに接続すると選べます。'}</p>`;
+    const on = activeLoras(), list = sortedLoras(''), top = list.filter(([l, fit]) => on.has(l.name) || fit).sort((a, b) => cardTop.l.has(b[0].name) - cardTop.l.has(a[0].name)).slice(0, Math.max(12, on.size));
+    if (!list.length) return '<p class="note">LoRA が見つかりません。</p>';
+    return top.map(([l]) => cardHtml('l', l.name, { on: on.has(l.name), attr: 'data-lora', note: on.has(l.name) ? '強さ ' + P.fmtW(on.get(l.name)) : '' })).join('')
+      + (list.length > top.length ? `<div class="card all"><button data-act="lora">すべて見る（${list.length}）</button></div>` : '');
+  }
+  function genMainHtml() {
+    return `<div class="field"><div class="lab">モデル<button class="txt" data-act="model">一覧</button></div><div class="cards" data-keep="m">${modelCards()}</div></div>`
+      + `<div class="field"><div class="lab">LoRA<button class="txt" data-act="lora">一覧・検索</button></div><div class="cards" data-keep="l">${loraCards()}</div></div>`
+      + sizeHtml() + countHtml() + finishHtml();
+  }
+  async function openGen() {
+    fixModel(); cardTop.m = S.gen.model; cardTop.l = new Set(activeLoras().keys());
+    if (!$('#dlgGen').open) $('#dlgGen').showModal();
+    renderGen(); $$('#genMain [data-keep]').forEach(x => { x.scrollLeft = 0; }); loadCatalog();
+    if (S.online && !S.loras) { try { S.loras = (await Api.loras()).items; } catch (e) { S.loras = null; toast(e.message); return; } renderGen(); }
+  }
+  // 参照している絵の強さを変える・やめる
+  let refKind = null;
+  function openRef(k) { refKind = k; renderRef(); if (refKind && !$('#dlgRef').open) $('#dlgRef').showModal(); }
+  function renderRef() {
+    if (!refKind) return;
+    const h = refKind === 'style' ? styleHtml() : i2iHtml();
+    if (!h) { refKind = null; if ($('#dlgRef').open) $('#dlgRef').close(); return; }
+    $('#refTitle').textContent = refKind === 'style' ? 'この絵の画風で描く' : 'この画像から作り直す';
+    $('#refBody').innerHTML = h;
   }
   // ── 画風の参照（IP-Adapter）：選んだ絵の絵柄・色づかいを、これから描く絵に写す ──
-  function styleHtml(dock) {
+  function styleHtml() {
     const t = S.style; if (!t) return '';
-    if (!S.ipa && S.online) loadIpa();
-    const src = t.file ? Api.imageUrl(t.file, true) : t.image;
-    const img = `<img src="${esc(src)}" alt="">`;
-    const range = `<input type="range" min="0.1" max="1.2" step="0.05" value="${t.weight}" data-style aria-label="画風の強さ">`;
-    const note = `<div class="ipa-note" data-ipanote>${ipaNoteHtml()}</div>`;
-    if (dock) return `<div class="i2i style mini">${img}<span class="lab">画風 <b data-stylev>${P.fmtW(t.weight)}</b></span>${range}<button class="btn sm" data-act="styleOff" title="画風の参照をやめる">✕</button></div>${note}`;
-    return `<div class="i2i style">${img}<div class="i2i-b"><div class="lab">この絵の画風で描く<button class="btn sm" data-act="styleOff">やめる</button></div>
-      ${range}<div class="scale"><span>弱い</span><b data-stylev>${P.fmtW(t.weight)}</b><span>強い</span></div></div></div>${note}`;
+    return `<img class="refimg" src="${esc(t.file ? Api.imageUrl(t.file, 'view') : t.image)}" alt="参照している絵"><div class="ipa-note" data-ipanote>${ipaNoteHtml()}</div>
+      <div><div class="wt-big" data-stylev>${P.fmtW(t.weight)}</div><input type="range" min="0.1" max="1.2" step="0.05" value="${t.weight}" data-style aria-label="画風の強さ"><div class="scale"><span>弱い</span><span>強い</span></div></div>
+      <div class="row2"><button class="btn" data-act="styleImg">画像を替える</button><button class="btn danger" data-act="styleOff">使うのをやめる</button></div>`;
   }
   const fmtMb = mb => mb >= 1000 ? (mb / 1000).toFixed(1) + 'GB' : mb + 'MB';
   function ipaNoteHtml() {
@@ -1163,18 +1243,21 @@
     }
     return err + `<p class="note ng">${esc(s.reason || 'IP-Adapter を使えません')}。${s.controlnet ? 'README の「画風の参照」の手順で入れてください。' : ''}</p>`;
   }
-  let ipaTimer = null, ipaBusy = false;
-  async function loadIpa() {
-    if (ipaBusy || !S.online) return;
-    ipaBusy = true; clearTimeout(ipaTimer);
-    try { S.ipa = await Api.ipa(); } catch (e) { S.ipa = { error: e.message }; }
-    ipaBusy = false;
-    if (S.ipa.download && S.ipa.download.running) ipaTimer = setTimeout(loadIpa, 1500);
-    $$('[data-ipanote]').forEach(el => { el.innerHTML = ipaNoteHtml(); });
+  let ipaTimer = null, ipaBusy = null;  // 確認中なら、その結果を待てるようにしておく
+  function loadIpa() {
+    if (ipaBusy || !S.online) return ipaBusy;
+    clearTimeout(ipaTimer);
+    return ipaBusy = (async () => {
+      try { S.ipa = await Api.ipa(); } catch (e) { S.ipa = { error: e.message }; }
+      ipaBusy = null;
+      if (S.ipa.download && S.ipa.download.running) ipaTimer = setTimeout(loadIpa, 1500);
+      showIpa();
+    })();
   }
+  const showIpa = () => { $$('[data-ipanote]').forEach(el => { el.innerHTML = ipaNoteHtml(); }); renderWarn(); };
   async function installIpa(id) {
     try { S.ipa = await Api.ipaInstall(id); } catch (e) { toast(e.message, 4000); return; }
-    $$('[data-ipanote]').forEach(el => { el.innerHTML = ipaNoteHtml(); });
+    showIpa();
     clearTimeout(ipaTimer); ipaTimer = setTimeout(loadIpa, 1000);
   }
   // 大きい画像は縮めて持っておく（IP-Adapter は小さく縮めて読むので、細かさは要らない）
@@ -1196,19 +1279,18 @@
     const st = src.file ? { file: src.file } : { image: await shrinkImage(src.image, 1024) };
     st.weight = (S.style && S.style.weight) || load('styleWeight', 0.6);
     S.style = st; save('style', S.style);
-    S.ipa = null; renderGen();
-    setView(mobile() ? 'gen' : S.view);
-    toast('この絵の画風で描きます。強さは生成画面で変えられます', 4000);
+    S.ipa = null; renderGen(); renderWarn(); setView('gen'); $('#words').scrollTop = 0;
+    toast('この絵の画風で描きます。プロンプトの先頭の「画風」で強さを変えられます', 4000);
+    await loadIpa();
+    if (S.style === st && ipaNoteHtml() && !document.querySelector('dialog[open]')) openRef('style');
   }
   const hrOn = () => !!S.gen.hr && !S.i2i;
   const hrSize = v => Math.round(v * S.gen.hrScale / 8) * 8;
-  function i2iHtml(dock) {
+  function i2iHtml() {
     const t = S.i2i; if (!t) return '';
-    const img = `<img src="${esc(Api.imageUrl(t.file, true))}" alt="元の画像">`;
-    const range = `<input type="range" min="0.1" max="0.9" step="0.05" value="${t.denoise}" data-i2i aria-label="変化の強さ">`;
-    if (dock) return `<div class="i2i mini">${img}<span class="lab">変化 <b data-i2iv>${P.fmtW(t.denoise)}</b></span>${range}<button class="btn sm" data-act="i2iOff" title="画像から作り直すのをやめる">✕</button></div>`;
-    return `<div class="i2i">${img}<div class="i2i-b"><div class="lab">この画像から作り直す<button class="btn sm" data-act="i2iOff">やめる</button></div>
-      ${range}<div class="scale"><span>元に近い</span><b data-i2iv>${P.fmtW(t.denoise)}</b><span>大きく変える</span></div></div></div>`;
+    return `<img class="refimg" src="${esc(Api.imageUrl(t.file, 'view'))}" alt="元の画像">
+      <div><div class="wt-big" data-i2iv>${P.fmtW(t.denoise)}</div><input type="range" min="0.1" max="0.9" step="0.05" value="${t.denoise}" data-i2i aria-label="変化の強さ"><div class="scale"><span>元に近い</span><span>大きく変える</span></div></div>
+      <button class="btn danger" data-act="i2iOff">作り直すのをやめる</button>`;
   }
   function advHtml() {
     const info = S.info || {}, g = S.gen, [w, h] = curSize();
@@ -1251,10 +1333,19 @@
     return S.gen.adModels.filter(m => !S.info || list.includes(m));
   };
   function renderGen() {
-    $('#genMain').innerHTML = genMainHtml(false);
-    $('#genDock').innerHTML = genMainHtml(true);
-    $$('[data-advslot]').forEach(el => { el.innerHTML = advHtml(); });
-    const g = S.gen;
+    fixModel();
+    if (S.style && !S.ipa && S.online) loadIpa();
+    const g = S.gen, asp = S.i2i ? '元の画像と同じ' : g.aspect === 'custom' ? curSize().join('×') : g.aspect, fin = finishText(), name = g.model ? shortModel(g.model) : 'モデル未取得';
+    $('#genSet').innerHTML = `<span><b>${esc(name)}</b>・${asp}・${g.batch}枚${fin ? '・' + fin : ''}</span>${ic('chev')}`;
+    $('#genDock').innerHTML = `<button class="li" data-act="gen">${ic('sliders')}<span>${esc(name)}<small>${fin || 'LoRA・仕上げ・詳細'}</small></span>${ic('chev')}</button>` + sizeHtml() + countHtml();
+    if ($('#dlgGen').open) {
+      const keep = new Map($$('#genMain [data-keep]').map(x => [x.dataset.keep, x.scrollLeft]));
+      $('#genMain').innerHTML = genMainHtml();
+      $$('#genMain [data-keep]').forEach(x => { x.scrollLeft = keep.get(x.dataset.keep) || 0; });
+      $$('[data-advslot]').forEach(el => { el.innerHTML = advHtml(); });
+    }
+    if ($('#dlgRef').open) renderRef();
+    renderRefs();
     $$('[data-advsum]').forEach(el => { el.textContent = `${g.steps} steps · CFG ${g.cfg} · ${g.sampler} · ${g.seed < 0 ? 'シード ランダム' : 'シード ' + g.seed}${hrOn() ? ' · Hires ×' + g.hrScale : ''}${g.ad ? ' · ADetailer' : ''}`; });
   }
   function setGen(key, val) {
@@ -1393,37 +1484,39 @@
     if (n) { S.gen.batch = +n.dataset.n; save('gen', S.gen); renderGen(); return; }
     const tg = e.target.closest('[data-tg]');
     if (tg) { toggleGen(tg.dataset.tg); return; }
-    if (e.target.closest('[data-undo]')) { undo(); return; }
-    if (e.target.closest('[data-redo]')) { redo(); return; }
+    if (e.target.closest('[data-undo]')) { $('#dlgPrompt').close(); undo(); return; }
+    if (e.target.closest('[data-redo]')) { $('#dlgPrompt').close(); redo(); return; }
     const ip = e.target.closest('[data-ipa]');
     if (ip) { installIpa(ip.dataset.ipa); return; }
     if (e.target.closest('[data-queue]')) { openQueue(); return; }
     const act = e.target.closest('[data-act]');
     if (act) {
       const k = act.dataset.act;
-      if (k === 'lora') openLora(false);
+      if (k === 'gen') openGen();
+      else if (k === 'styleImg') pickImage(src => { $('#dlgRef').close(); useStyle(src); });
+      else if (k === 'lora') openLora(false);
       else if (k === 'model') openModel();
       else if (k === 'seedRandom') setGen('seed', -1);
       else if (k === 'seedLast') { if (S.lastSeed == null) toast('まだ生成していません'); else { setGen('seed', S.lastSeed); toast(`シード ${S.lastSeed} を使います`); } }
       else if (k === 'retry') connect();
       else if (k === 'recReset') resetToRec();
       else if (k === 'settings') openSettings();
-      else if (k === 'styleOff') { S.style = null; save('style', null); renderGen(); toast('画風の参照をやめました'); }
+      else if (k === 'styleOff') { S.style = null; save('style', null); renderGen(); renderWarn(); toast('画風の参照をやめました'); }
       else if (k === 'ipaCheck') { S.ipa = null; loadIpa(); }
       else if (k === 'i2iOff') { S.i2i = null; save('i2i', null); renderGen(); toast('画像から作り直すのをやめました'); }
       return;
     }
     const go = e.target.closest('[data-go]');
     if (go) { setView(go.dataset.go); return; }
-    const cp = e.target.closest('[data-copy]');
-    if (cp) { copyPrompt(cp.dataset.copy); return; }
+    const rf = e.target.closest('[data-ref]');
+    if (rf) { openRef(rf.dataset.ref); return; }
     const gen = e.target.closest('[data-generate]');
     if (gen) { generate(); return; }
     const stop = e.target.closest('[data-stop]');
-    if (stop) { Api.interrupt(false).then(() => setProg(null, '中断しています…')).catch(err => toast(err.message)); return; }
+    if (stop) { Api.interrupt(false).then(() => { capText = '中断しています…'; syncCap(); }).catch(err => toast(err.message)); return; }
     const wd = e.target.closest('[data-wd]');
     if (wd) { const c = wd.closest('.chip[data-t]'); stepW(c.dataset.type, c.dataset.t, +wd.dataset.wd); return; }
-    if (e.target.closest('[data-wmode]')) { S.wmode = !S.wmode; $$('[data-wmode]').forEach(x => x.setAttribute('aria-pressed', String(S.wmode))); renderChips(); return; }
+    if (e.target.closest('[data-wmode]')) { S.wmode = !S.wmode; $('#dlgPrompt').close(); renderChips(); return; }
     const chip = e.target.closest('.chip[data-t]');
     if (chip && chip.classList.contains('wm')) { chipSkip = false; return; }  // 強さのモード中は押しても外さない
     if (chip) { if (chipSkip) chipSkip = false; else removeChip(chip.dataset.type, chip.dataset.t); return; }
@@ -1451,7 +1544,7 @@
     const busy = activeJobs().length;
     const r = await Api.generate(body);
     S.jobs.push(r.job_id); save('jobs', S.jobs);
-    S.queue.push({ id: r.job_id, state: 'queued', count: body.batch_size, prompt: body.prompt, results: [], queue_pos: busy });
+    S.queue.push({ id: r.job_id, state: 'queued', count: body.batch_size, prompt: body.prompt, results: [], queue_pos: busy, width: body.width, height: body.height });
     return { id: r.job_id, busy };
   }
   async function generate() {
@@ -1498,21 +1591,23 @@
   }
 
 
-  function setProg(pct, text) {
-    $$('[data-progress]').forEach(el => { el.hidden = false; if (pct != null) el.querySelector('.bar i').style.width = pct + '%'; });
-    $$('[data-progress] .prog-t, [data-progtext]').forEach(el => { el.textContent = text; });
+  // 進み具合は生成ボタンの中に、状態は絵の上に出す
+  let capText = '';
+  function setProg(pct, text, cap) {
+    $$('[data-generate]').forEach(b => { if (pct != null) b.style.setProperty('--p', pct + '%'); b.querySelector('small').textContent = text; });
+    capText = cap; syncCap();
   }
-  function endProgressUI() {
-    $$('[data-progress]').forEach(el => { el.hidden = true; });
-    $$('[data-progtext]').forEach(el => { el.textContent = ''; });
-    syncGenButtons();
+  function endProgressUI() { setProg(0, '', ''); syncGenButtons(); }
+  function syncCap() {
+    $$('[data-progtext]').forEach(el => { el.textContent = capText; });
+    $('#cap').hidden = !capText && $('#cap [data-queue]').hidden && $('#cap [data-stop]').hidden;
   }
   function poll() {
     clearTimeout(pollTimer);
     const tick = async () => {
       let list;
       try { list = (await Api.jobs()).items; } catch (e) {
-        if (S.jobs.length) setProg(null, '接続が途切れました。再接続しています…（生成はホストで続いています）');
+        if (S.jobs.length) setProg(null, '', '再接続しています…（生成は続いています）');
         pollTimer = setTimeout(tick, 3000); return;
       }
       S.queue = list;
@@ -1530,26 +1625,22 @@
   }
   function jobFinished(j) {
     if (j.results && j.results.length) {
-      S.lastResults = j.results; renderResults();
       S.lastSeed = j.results[0].seed; save('lastSeed', S.lastSeed);
-      S.galLoaded = false; loadUsage();
-      if (S.view === 'gallery') loadGallery(true);
-      const more = activeJobs().filter(x => S.jobs.includes(x.id)).length;
-      const msg = (j.state === 'interrupted' ? `中断しました（${j.results.length} 枚を保存）` : `${j.results.length} 枚生成しました`) + (more ? `　残りの予約 ${more} 件` : '');
-      // タグの画面から生成したときは、生成の画面へ移らずに結果を見られるようにする
-      if (mobile() && S.view !== 'gen') toast(msg, 5000, { label: '見る', fn: () => setView('gen') });
-      else toast(msg);
+      addResults(j.results); loadUsage(); loadGallery(true);
+      if (j.state === 'interrupted') toast(`中断しました（${j.results.length} 枚を保存）`);
+      else if (S.view === 'gallery') toast(`${j.results.length} 枚生成しました`);
     } else if (j.state === 'error') toast('生成に失敗しました：' + (j.error || ''), 5000);
     else if (j.state === 'interrupted') toast('中断しました');
   }
   function renderQueue() {
     const act = activeJobs(), run = act.find(j => j.state === 'running'), waiting = act.filter(j => j.state === 'queued');
     if (run) {
-      const pct = Math.round((run.progress || 0) * 100);
-      setProg(pct, `${pct}%` + (run.eta ? `　残り約 ${Math.ceil(run.eta)} 秒` : '') + (run.step_text ? `　${run.step_text}` : ''));
-      if (run.preview && S.jobs.includes(run.id)) showLivePreview(run.preview);
-    } else if (waiting.length) setProg(0, '開始待ち…');
+      const pct = Math.round((run.progress || 0) * 100), mine = S.jobs.includes(run.id);
+      setProg(pct, [`${pct}%`, run.eta ? `残り約 ${Math.ceil(run.eta)} 秒` : '', waiting.length ? `予約 ${waiting.length}` : ''].filter(Boolean).join('・'),
+        (mine ? '生成中' : '他の端末で生成中') + (run.step_text ? `　${run.step_text}` : ''));
+    } else if (waiting.length) setProg(0, '開始待ち', '開始を待っています');
     else endProgressUI();
+    renderRoll();
     $$('[data-queue]').forEach(el => {
       el.hidden = !waiting.length && !S.pending.length;
       el.textContent = [waiting.length ? `予約 ${waiting.length} 件` : '', S.pending.length ? `未送信 ${S.pending.length} 件` : ''].filter(Boolean).join('・');
@@ -1596,51 +1687,82 @@
       poll();
     } catch (er) { toast(er.message); }
   });
-  function showLivePreview(src) {
-    let live = $('#results .live');
-    if (!live) { $('#results').innerHTML = '<img class="live shown" alt="生成途中のプレビュー">'; live = $('#results .live'); }
-    live.src = src;
+  // ── 絵：生成の途中と、最近の絵を横に並べる ──
+  const RECENT = 12;
+  function setRecent(list) { S.recent = list.slice(0, RECENT); save('recent', S.recent); renderRoll(); }
+  function addResults(list) {
+    const ids = new Set(list.map(r => r.id));
+    if (!S.galFav) { S.galTotal += list.filter(r => !S.gal.some(x => x.id === r.id)).length; S.gal = list.concat(S.gal.filter(r => !ids.has(r.id))); }
+    setRecent(list.concat(S.recent.filter(r => !ids.has(r.id))));
+    $('#roll').scrollLeft = 0;
   }
-  function renderResults() {
-    const imgs = S.lastResults.map((r, i) => `<img src="${esc(Api.imageUrl(r.file, 'view'))}" data-ri="${i}" alt="生成画像 ${i + 1}" loading="lazy">`).join('');
-    $('#results').innerHTML = imgs;
-    $('#thumbs').innerHTML = S.lastResults.slice(0, 8).map((r, i) => `<img src="${esc(Api.imageUrl(r.file, true))}" data-ri="${i}" alt="生成画像 ${i + 1}">`).join('');
+  function renderRoll() {
+    const mine = activeJobs().filter(j => S.jobs.includes(j.id)), job = mine.find(j => j.state === 'running') || mine[0], roll = $('#roll');
+    const [cw, ch] = curSize(), jar = job ? (job.width || cw) / (job.height || ch) : 0;
+    const ar = r => (r.width && r.height ? r.width / r.height : 2 / 3).toFixed(4);
+    const sig = JSON.stringify([job ? [job.id, jar] : 0, S.recent.map(r => r.id), Api.conn.base, Api.conn.key]);
+    if (roll.dataset.sig !== sig) {
+      if (job && !(roll.dataset.sig || '').includes(job.id)) roll.scrollLeft = 0;
+      roll.dataset.sig = sig;
+      roll.innerHTML = (job ? `<div class="pic wip" style="--ar:${jar.toFixed(4)}"><img alt="生成途中の絵" hidden></div>` : '')
+        + S.recent.map((r, i) => `<button class="pic" style="--ar:${ar(r)}${S.prefs.blur ? '' : `;background-image:url('${esc(Api.imageUrl(r.file, true))}')`}" data-ri="${i}" aria-label="絵を開く"><img src="${esc(Api.imageUrl(r.file, 'view'))}" alt="" ${i ? 'loading="lazy" ' : ''}decoding="async"></button>`).join('')
+        || '<p class="empty">まだ絵がありません。<br>タグを選んで「生成する」を押すと、ここに出ます。</p>';
+      roll.style.setProperty('--f', job ? jar.toFixed(4) : S.recent[0] ? ar(S.recent[0]) : '.667');
+      const th = i => S.recent[i] ? `<img src="${esc(Api.imageUrl(S.recent[i].file, true))}" alt="" decoding="async">` : '';
+      $('#btnGallery').innerHTML = th(0) || ic('img');
+      $('#thumbs').innerHTML = S.recent.slice(1).map((r, i) => `<button data-ri="${i + 1}" aria-label="絵を開く">${th(i + 1)}</button>`).join('');
+    }
+    const live = roll.querySelector('.wip img');
+    if (live && job.preview && live.src !== job.preview) { live.src = job.preview; live.hidden = false; }
   }
-  ['#results', '#thumbs'].forEach(id => $(id).addEventListener('click', e => { const i = e.target.closest('[data-ri]'); if (i) openViewer(S.lastResults, +i.dataset.ri); }));
+  ['#roll', '#thumbs'].forEach(id => $(id).addEventListener('click', e => {
+    const b = e.target.closest('[data-ri]');
+    if (S.view === 'tags') { setView('gen'); return; }   // 小さく残っている絵を押したら、大きい表示に戻す
+    if (!b) return;
+    const r = S.recent[+b.dataset.ri], i = S.galFav ? -1 : S.gal.findIndex(x => x.id === r.id);
+    if (i >= 0) openViewer(S.gal, i); else openViewer(S.recent, +b.dataset.ri);
+  }));
 
   // ── ギャラリー ──
   const PAGE = 60;
   async function loadGallery(reset) {
-    if (!S.online) { $('#galGrid').dataset.sig = ''; $('#galGrid').innerHTML = '<p class="empty">ホストPCに接続すると、生成した画像がここに並びます。</p>'; $('#galMore').hidden = true; return; }
+    if (!S.online) { if (S.gal.length) { renderGallery(); return; } $('#galGrid').dataset.sig = ''; $('#galGrid').innerHTML = '<p class="empty">ホストPCに接続すると、生成した画像がここに並びます。</p>'; $('#galMore').hidden = true; return; }
     try {
       const r = await Api.history(reset ? 0 : S.gal.length, PAGE, S.galFav);
       S.gal = reset ? r.items : S.gal.concat(r.items);
-      S.galTotal = r.total; S.galLoaded = true;
+      S.galTotal = r.total;
+      if (!S.galFav && reset) setRecent(S.gal);
       if (!S.galFav) { save('gal', S.gal.slice(0, PAGE)); save('galTotal', S.galTotal); }
       renderGallery();
-    } catch (e) { toast('ギャラリーを読み込めません：' + e.message); }
+    } catch (e) { if (S.view === 'gallery') toast('ギャラリーを読み込めません：' + e.message); }
   }
   function renderGallery() {
-    $('#galCount').textContent = `${S.galTotal} 枚`;
+    if (S.view !== 'gallery') return;
     const sel = S.galSel;
     $('#galGrid').classList.toggle('selecting', !!sel);
-    const sig = JSON.stringify([S.gal.map(r => r.id + (r.fav ? '*' : '')), sel ? Array.from(sel) : null, S.galFav]);
+    const sig = JSON.stringify([S.gal.map(r => r.id + (r.fav ? '*' : '')), sel ? Array.from(sel) : null, S.galFav, new Date().toDateString()]);
     if ($('#galGrid').dataset.sig !== sig) { $('#galGrid').dataset.sig = sig; $('#galGrid').innerHTML = galGridHtml(sel); }
     renderGalleryBar(sel);
   }
+  function dayName(t) {
+    const d = new Date(t * 1000), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const n = Math.round((day(new Date()) - day(d)) / 864e5);
+    return n <= 0 ? '今日' : n === 1 ? '昨日' : (d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '年') + `${d.getMonth() + 1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）`;
+  }
   function galGridHtml(sel) {
-    return S.gal.length
-      ? S.gal.map((r, i) => `<button data-gi="${i}" class="${sel && sel.has(r.id) ? 'sel' : ''}" aria-label="画像 ${i + 1} を${sel ? '選ぶ' : '開く'}"><img src="${esc(Api.imageUrl(r.file, true))}" alt="" ${i < 24 ? '' : 'loading="lazy" '}decoding="async">${r.fav ? '<span class="star" aria-label="お気に入り">★</span>' : ''}${sel ? '<span class="selmark"></span>' : ''}</button>`).join('')
-      : `<p class="empty">${S.galFav ? 'お気に入りの画像はまだありません。画像を開いて「☆ お気に入り」を押すと、ここに並びます。' : 'まだ画像がありません。生成した画像がここに並びます。'}</p>`;
+    if (!S.gal.length) return `<p class="empty">${S.galFav ? 'お気に入りの絵はまだありません。絵を開いて「お気に入り」を押すと、ここに並びます。' : 'まだ絵がありません。生成した絵がここに並びます。'}</p>`;
+    const days = [];
+    S.gal.forEach((r, i) => { const n = dayName(r.created); if (!days.length || days[days.length - 1][0] !== n) days.push([n, []]); days[days.length - 1][1].push([r, i]); });
+    return days.map(([n, l]) => `<h3>${n}</h3><div class="gal-grid">` + l.map(([r, i]) => `<button data-gi="${i}" class="${sel && sel.has(r.id) ? 'sel' : ''}" aria-label="絵 ${i + 1} を${sel ? '選ぶ' : '開く'}"><img src="${esc(Api.imageUrl(r.file, true))}" alt="" ${i < 24 ? '' : 'loading="lazy" '}decoding="async">${r.fav ? '<span class="star" aria-label="お気に入り">★</span>' : ''}${sel ? '<span class="selmark"></span>' : ''}</button>`).join('') + '</div>').join('');
   }
   function renderGalleryBar(sel) {
+    $('#galTitle').textContent = sel ? `${sel.size} 枚を選択` : S.galFav ? 'お気に入り' : 'ギャラリー';
+    $('#galCount').textContent = sel ? '' : `${S.galTotal} 枚`;
     $('#galMore').hidden = S.gal.length >= S.galTotal;
     $('#galFav').setAttribute('aria-pressed', String(S.galFav));
-    $('#galFav').textContent = S.galFav ? '★ お気に入り' : '☆ お気に入り';
-    $('#galSelBar').hidden = !sel;
-    $('#galSel').hidden = !!sel;
+    $('#galFav').hidden = !!sel; $('#galSelAll').hidden = !sel;
+    $('#galSelBar').hidden = !sel; $('#galBar').hidden = !!sel;
     if (sel) {
-      $('#galSelN').textContent = `${sel.size} 枚を選択中`;
       $('#galSelDel').disabled = !sel.size;
       if (!galDelArmed) $('#galSelDel').textContent = '削除';
     }
@@ -1655,7 +1777,7 @@
       const r = await Api.deleteImages(ids);
       const gone = new Set(ids);
       S.gal = S.gal.filter(x => !gone.has(x.id)); S.galTotal = Math.max(0, S.galTotal - (r.deleted || 0));
-      S.lastResults = S.lastResults.filter(x => !gone.has(x.id)); renderResults();
+      setRecent(S.recent.filter(x => !gone.has(x.id)));
       S.galSel = null; renderGallery();
       toast(`${r.deleted || 0} 枚を削除しました`);
     } catch (e) { toast('削除できません：' + e.message); renderGallery(); }
@@ -1664,7 +1786,7 @@
     const fav = !r.fav;
     try {
       await Api.setFav(r.id, fav);
-      [S.gal, S.lastResults, vList].forEach(list => list.forEach(x => { if (x.id === r.id) x.fav = fav; }));
+      [S.gal, S.recent, vList].forEach(list => list.forEach(x => { if (x.id === r.id) x.fav = fav; }));
       r.fav = fav;
       renderGallery(); if ($('#dlgView').open) renderViewer();
       toast(fav ? 'お気に入りに入れました' : 'お気に入りから外しました');
@@ -1689,10 +1811,12 @@
     ].concat(fin ? [['仕上げ', fin]] : [], r.i2i ? [['作り直し', `画像から（変化の強さ ${r.i2i.denoise}）`]] : [],
       r.ref ? [['画風の参照', `あり（強さ ${r.ref.weight}）`]] : [],
       r.template ? [['ランダム枠', r.template]] : [], [['ポジティブ', r.prompt], ['ネガティブ', r.negative_prompt || '—']]);
-    $('#vFav').textContent = r.fav ? '★ お気に入り' : '☆ お気に入り';
+    $('#vLine').textContent = [shortModel(r.model), `${r.steps} ステップ`, `CFG ${r.cfg_scale}`, `シード ${r.seed}`].filter(Boolean).join('・');
+    const items = r.items && r.items.pos ? r.items.pos : P.parse(r.prompt);
+    $('#vWords').innerHTML = P.ordered(items, S.opt.sort).map(i => `<span class="chip ${P.isLora(i) ? 'lora' : ''}">${esc(P.isLora(i) ? P.loraName(i.t) : P.isGroup(i) ? groupLabel(i.t) : P.jaLabel(i.t) || i.t)}${i.w && P.round(i.w) !== 1 ? `<span class="w">${P.fmtW(i.w)}</span>` : ''}</span>`).join('');
     $('#vFav').classList.toggle('on', !!r.fav);
     $('#vMeta').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v == null ? '' : v)}</dd>`).join('');
-    $('#vSave').textContent = Api.isAndroid ? '端末に保存' : 'フォルダを開く';
+    $('#vSave span').textContent = Api.isAndroid ? '保存' : 'フォルダ';
     $('#vSave').hidden = !Api.isAndroid && !(S.info && S.info.host_local);
   }
   $('#vImgWrap').addEventListener('click', () => $('#vImgWrap').classList.remove('hide'));
@@ -1714,7 +1838,7 @@
     if (r.ref && r.ref.file) { S.style = { file: r.ref.file, weight: r.ref.weight }; save('style', S.style); }
     renderPrompt();
     $('#dlgView').close();
-    setView(mobile() ? 'gen' : 'tags');
+    setView('gen');
     toast(withSeed ? 'シードを固定して設定を読み込みました' : '設定を読み込みました');
   }
   // この画像をもとに作り直す（img2img）。タグも読み込むので、変えたいところだけ直せる
@@ -1722,6 +1846,7 @@
     reuse(r, false);
     S.i2i = { file: r.file, id: r.id, w: r.width, h: r.height, denoise: (S.i2i && S.i2i.denoise) || load('i2iDenoise', 0.5) };
     save('i2i', S.i2i); renderGen();
+    $('#words').scrollTop = 0;
     toast('この画像から作り直します。タグを変えて「生成する」を押してください', 4000);
   }
   async function saveToDevice(r) {
@@ -1736,20 +1861,20 @@
   let delArmed = null;
   async function deleteCurrent() {
     const r = vList[vIdx];
-    if (delArmed !== r.id) { delArmed = r.id; $('#vDelete').textContent = 'もう一度押すと削除'; return; }
+    if (delArmed !== r.id) { delArmed = r.id; $('#vDelete span').textContent = 'もう一度押す'; return; }
     try {
       await Api.deleteImage(r.id);
       S.gal = S.gal.filter(x => x.id !== r.id); S.galTotal = Math.max(0, S.galTotal - 1);
-      S.lastResults = S.lastResults.filter(x => x.id !== r.id);
+      setRecent(S.recent.filter(x => x.id !== r.id));
       vList = vList.filter(x => x.id !== r.id);
       if (vIdx >= vList.length) vIdx = vList.length - 1;
-      renderGallery(); renderResults();
+      renderGallery();
       toast('削除しました');
       if (!vList.length) $('#dlgView').close(); else renderViewer();
     } catch (e) { toast('削除できません：' + e.message); }
     resetDel();
   }
-  function resetDel() { delArmed = null; $('#vDelete').textContent = '削除'; }
+  function resetDel() { delArmed = null; $('#vDelete span').textContent = '削除'; }
 
   // ── モデル・LoRA の作例と一言 ──
   // 作例は自分で生成した画像（お気に入り優先）、無ければ Civitai の作例。一言は自分で書き換えられる
@@ -1758,19 +1883,17 @@
     if (!S.online || (!force && CATALOG && Date.now() - catAt < 60000)) return;
     clearTimeout(catTimer);
     try { CATALOG = await Api.catalog(); catAt = Date.now(); } catch (e) { return; }
-    const card = $('#genMain [data-act="model"]');
-    if (!card || card.dataset.sig !== catSig(S.gen.model)) renderGen();
-    renderModelItems(); renderLoraItems();
+    renderGen(); renderModelItems(); renderLoraItems();
     if (CATALOG.busy) catTimer = setTimeout(() => loadCatalog(true), 5000);
   }
   const catEntry = (kind, name) => (CATALOG && CATALOG[kind === 'm' ? 'models' : 'loras'][name]) || {};
   const noteKey = (kind, name) => kind + ':' + (kind === 'm' ? String(name || '').replace(/\s*\[[0-9a-f]+\]$/i, '') : name);
-  const catSig = m => JSON.stringify([catEntry('m', m), S.lib.notes[noteKey('m', m)] || '']);
-  function thumbHtml(e, name) {
+  function thumbImg(e, name) {
     const src = e.own ? Api.imageUrl(e.own, true) : e.img ? Api.catalogImageUrl(e.img) : '';
     const blur = S.prefs.blur && (e.own || e.nsfw) ? ' class="nsfw"' : '';
-    return `<span class="pk-th">${src ? `<img src="${esc(src)}" alt="" loading="lazy"${blur}>` : `<i>${esc((shortModel(name) || '?').slice(0, 1).toUpperCase())}</i>`}</span>`;
+    return src ? `<img src="${esc(src)}" alt="" loading="lazy"${blur}>` : `<i>${esc((shortModel(name) || '?').slice(0, 1).toUpperCase())}</i>`;
   }
+  const thumbHtml = (e, name) => `<span class="pk-th">${thumbImg(e, name)}</span>`;
   const MODEL_WORDS = [[/^anime$/, 'アニメ調'], [/^(photorealistic|realistic|photorealism|photography)$/, '実写'], [/^semi-?realistic$/, 'セミリアル'],
     [/^2\.5d$/, '2.5D'], [/^3d$/, '3D'], [/^cartoon$/, 'カートゥーン'], [/^manga$/, '漫画風'], [/^illustration$/, 'イラスト'], [/^fantasy$/, 'ファンタジー'],
     [/^(painting|oil painting)$/, '絵画風'], [/^watercolor$/, '水彩'], [/^pixel ?art$/, 'ドット絵'], [/^(cute|kawaii)$/, 'かわいい系'], [/^furry$/, 'ケモノ'],
@@ -1797,18 +1920,12 @@
     return kind && tags.length ? `${kind}：${tags.join('・')}` : kind || tags.join('・');
   }
   const lineOf = (kind, name) => S.lib.notes[noteKey(kind, name)] || (kind === 'm' ? autoModelLine(name, catEntry('m', name)) : autoLoraLine(name, catEntry('l', name)));
-  function modelCardHtml(dock) {
-    const m = S.gen.model, e = catEntry('m', m), name = m ? shortModel(m) : '（未取得）';
-    if (dock) return `<button class="mcard mini" data-act="model" data-sig="${esc(catSig(m))}" title="モデルを変える">${thumbHtml(e, m)}<span class="pk-n">${esc(name)}</span></button>`;
-    return `<div class="field"><div class="lab">モデル</div><button class="mcard" data-act="model" data-sig="${esc(catSig(m))}">${thumbHtml(e, m)}<span class="pk-b"><span class="pk-n">${esc(name)}</span>`
-      + `<span class="pk-l"><span class="badge">${esc(e.base || modelFamily(m))}</span>${esc(lineOf('m', m))}</span></span><span class="mc-go">変える</span></button></div>`;
-  }
   function pickHtml(kind, name, { on, dim, state, attr }) {
     const e = catEntry(kind, name), label = kind === 'm' ? shortModel(name) : name;
     const base = e.base || (kind === 'm' ? modelFamily(name) : '');
     return `<div class="pk ${on ? 'on' : ''} ${dim ? 'dim' : ''}"><button class="pk-main" ${attr}="${esc(name)}">${thumbHtml(e, label)}<span class="pk-b">`
       + `<span class="pk-n">${esc(label)}</span><span class="pk-l">${base ? `<span class="badge">${esc(base)}</span>` : ''}${esc(lineOf(kind, name))}</span>${state ? `<span class="pk-s">${state}</span>` : ''}</span></button>`
-      + `<button class="icon-btn pk-ed" data-note="${esc(noteKey(kind, name))}" data-auto="${esc(kind === 'm' ? autoModelLine(name, e) : autoLoraLine(name, e))}" title="説明を書き換える" aria-label="説明を書き換える">✎</button></div>`;
+      + `<button class="icon-btn pk-ed" data-note="${esc(noteKey(kind, name))}" data-auto="${esc(kind === 'm' ? autoModelLine(name, e) : autoLoraLine(name, e))}" title="説明を書き換える" aria-label="説明を書き換える">${ic('pen')}</button></div>`;
   }
   function openModel() {
     const models = (S.info && S.info.models) || [];
@@ -1830,14 +1947,28 @@
     }
     renderLoraItems(); loadCatalog(refresh);
   }
+  const activeLoras = () => new Map(S.pos.filter(P.isLora).map(i => [P.loraName(i.t), i.w == null ? 1 : i.w]));
+  // [LoRA, 今のモデルに合うか] を、合うものから並べる
+  function sortedLoras(q) {
+    const fam = modelFamily(S.gen.model);
+    const fits = l => { const b = catEntry('l', l.name).base; return !b || baseFits(b, fam); };
+    return S.loras.filter(l => !q || l.name.toLowerCase().includes(q) || (l.alias || '').toLowerCase().includes(q) || lineOf('l', l.name).toLowerCase().includes(q))
+      .map(l => [l, fits(l)]).sort((a, b) => b[1] - a[1]);
+  }
+  function toggleLora(name) {
+    const t = `<lora:${name}>`;
+    if (S.pos.some(x => x.t === t)) S.pos = S.pos.filter(x => x.t !== t);
+    else {
+      S.pos.push({ t, w: 0.8 });
+      const trig = catEntry('l', name).trig;
+      if (trig && !S.pos.some(x => x.t.toLowerCase() === trig.toLowerCase())) { S.pos.push({ t: trig }); toast(`呼び出しワード「${trig}」も入れました`, 3000); }
+    }
+    renderPrompt(); renderLoraItems();
+  }
   function renderLoraItems() {
     if (!$('#dlgLora').open || !S.loras || $('#loraItems .pk-in')) return;
     const q = $('#loraSearch').value.trim().toLowerCase();
-    const active = new Map(S.pos.filter(P.isLora).map(i => [P.loraName(i.t), i.w == null ? 1 : i.w]));
-    const fam = modelFamily(S.gen.model);
-    const fits = l => { const b = catEntry('l', l.name).base; return !b || baseFits(b, fam); };
-    const list = S.loras.filter(l => !q || l.name.toLowerCase().includes(q) || (l.alias || '').toLowerCase().includes(q) || lineOf('l', l.name).toLowerCase().includes(q))
-      .map(l => [l, fits(l)]).sort((a, b) => b[1] - a[1]);
+    const active = activeLoras(), list = sortedLoras(q);
     $('#loraItems').innerHTML = list.length
       ? list.map(([l, fit]) => pickHtml('l', l.name, {
         on: active.has(l.name), dim: !fit, attr: 'data-lora',
@@ -1898,18 +2029,21 @@
   function openImage(src) {
     clearTimeout(imPoll);
     Object.assign(IM, { src: null, busy: false, meta: null, tags: null, tagsError: '', tagger: null, sel: new Set(), civ: null, queries: [] });
-    $('#imPrev').hidden = true; $('#imFile').value = '';
-    $('#imNote').textContent = '画像を選ぶと、プロンプトを読み取ります。Civitai で LoRA も探せます。';
+    $('#imPrev').hidden = true; $('#imNote').textContent = '';
     renderImage();
     if (!$('#dlgImage').open) $('#dlgImage').showModal();
-    if (src) inspectImage(src);
+    $('#dlgImage .dlg-b').scrollTop = 0;
+    inspectImage(src);
   }
+  // 端末の画像を1枚選ぶ。選んだら fn に渡す
+  let imPicked = null;
+  function pickImage(fn) { imPicked = fn; const f = $('#imFile'); f.value = ''; f.click(); }
   async function inspectImage(src) {
-    if (!S.online) { toast('ホストPCに接続すると使えます'); return; }
-    IM.src = src; IM.busy = true; IM.civ = null;
+    IM.src = src; IM.busy = S.online; IM.civ = null;
     $('#imPrev').src = src.file ? Api.imageUrl(src.file, false) : src.image; $('#imPrev').hidden = false;
-    $('#imNote').textContent = src.name ? src.name : '';
+    $('#imNote').textContent = src.name || (src.file ? 'ギャラリーの絵' : '');
     renderImage();
+    if (!S.online) return;
     try {
       const r = await Api.inspect(src.file ? { file: src.file } : { image: src.image });
       IM.meta = r.meta; IM.tags = r.tags; IM.tagger = r.tagger; IM.tagsError = r.tags_error || '';
@@ -1945,35 +2079,21 @@
   const fmtCount = n => (n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, '') + '万' : String(n || 0));
   function renderImage() {
     const box = $('#imBody');
-    if (!IM.src) { box.innerHTML = S.online ? '' : '<p class="empty">ホストPCに接続すると使えます。</p>'; return; }
+    if (!IM.src) { box.innerHTML = ''; return; }
+    if (!S.online) { box.innerHTML = '<p class="empty">タグの推定と LoRA 探しは、ホストPCに接続すると使えます。</p>'; return; }
     if (IM.busy) { box.innerHTML = '<p class="empty">画像を調べています…</p>'; return; }
     let h = '';
-    // 1. 埋め込まれた生成情報
-    if (IM.meta) {
-      const st = IM.meta.settings || {};
-      const sum = [st.Model, st.Size, st.Steps && st.Steps + ' steps', st['CFG scale'] && 'CFG ' + st['CFG scale'], st.Sampler, st.Seed && 'シード ' + st.Seed].filter(Boolean).join(' · ');
-      h += `<section><h3>画像に埋め込まれた生成情報</h3>
-        <p class="note">この画像は Stable Diffusion で作られたものです。作ったときのプロンプトと設定をそのまま読み込めます。</p>
-        <div class="out">${esc(IM.meta.prompt)}</div>
-        ${IM.meta.negative_prompt ? `<div class="out neg-out">${esc(IM.meta.negative_prompt)}</div>` : ''}
-        ${sum ? `<p class="note mono">${esc(sum)}</p>` : ''}
-        ${IM.meta.loras.length ? `<p class="note">使った LoRA：${IM.meta.loras.map(l => `<code>${esc(l.name)}</code>`).join('、')}</p>` : ''}
-        <div class="row"><button class="btn primary" data-im="meta-all">プロンプトと設定を読み込む</button><button class="btn" data-im="meta-prompt">プロンプトだけ読み込む</button></div></section>`;
-    }
-    // 画風を写す（IP-Adapter）
-    h += `<section><h3>この絵の画風で描く</h3>
-      <p class="note">絵柄・色づかい・塗りを、これから生成する絵に反映します（IP-Adapter）。描く内容はタグで決めます。</p>
-      <div class="row"><button class="btn" data-im="style">画風の参照に使う</button></div></section>`;
-    // 2. 推定したタグ
+    // 1. 推定したタグ
     const t = IM.tagger || {};
-    h += '<section><h3>画像から推定したタグ</h3>';
+    h += '<section><h3 class="lab">画像から推定したタグ' + (IM.tags ? '<button class="txt" data-im="sel-all">すべて選ぶ</button><button class="txt" data-im="sel-none">すべて外す</button>' : '') + '</h3>';
     if (IM.tags) {
       const src = { wd14: 'WD14 Tagger で推定', 'forge-tagger': 'Forge の Tagger 拡張で推定', 'forge-deepdanbooru': 'Forge の DeepDanbooru で推定', 'forge-clip': 'Forge の CLIP で推定（文章のため精度は低めです）' }[IM.tags.source] || '';
       const chip = ([tg, p]) => { const ja = P.jaLabel(tg); return `<button class="itag ${IM.sel.has(tg) ? 'on' : ''}" data-itag="${esc(tg)}" title="${esc(tg)}"><span>${esc(ja || tg)}</span>${p != null ? `<small>${Math.round(p * 100)}</small>` : ''}</button>`; };
-      h += `<p class="note">${esc(src)}${IM.tags.rating && IM.tags.rating.ja ? `・判定：${esc(IM.tags.rating.ja)}` : ''}。押すと選択を切り替えます（数字は確からしさ %）。</p>`;
+      // 決めるボタンはタグの上に置く。タグが多い画像でも、下まで送らずに押せる
+      h += `<div class="row2"><button class="btn primary" data-im="tags-replace">置き換える（${IM.sel.size}）</button><button class="btn" data-im="tags-add">今のタグに追加</button></div>`;
       if (IM.tags.character.length) h += `<div class="lab">キャラクター</div><div class="itags">${IM.tags.character.map(chip).join('')}</div>`;
-      h += `<div class="lab">タグ <button class="link" data-im="sel-all">すべて選ぶ</button><button class="link" data-im="sel-none">すべて外す</button></div><div class="itags">${IM.tags.general.map(chip).join('')}</div>
-        <div class="row"><button class="btn primary" data-im="tags-replace">選んだタグで置き換える（${IM.sel.size}）</button><button class="btn" data-im="tags-add">今のタグに追加</button></div>`;
+      h += `<div class="itags">${IM.tags.general.map(chip).join('')}</div>
+        <p class="note">${esc(src)}${IM.tags.rating && IM.tags.rating.ja ? `・判定：${esc(IM.tags.rating.ja)}` : ''}。数字は確からしさ（%）です。</p>`;
     } else if (t.builtin && !t.ready) {
       h += t.downloading
         ? `<p class="note">判定モデルをダウンロードしています… ${Math.round((t.progress || 0) * 100)}%</p><div class="progress"><div class="bar"><i style="width:${Math.round((t.progress || 0) * 100)}%"></i></div></div>`
@@ -1983,6 +2103,17 @@
       h += `<p class="note">${esc(IM.tagsError || 'タグを推定できませんでした。')}</p>`;
     }
     h += '</section>';
+    // 2. 埋め込まれた生成情報
+    if (IM.meta) {
+      const st = IM.meta.settings || {};
+      const sum = [st.Model, st.Size, st.Steps && st.Steps + ' steps', st['CFG scale'] && 'CFG ' + st['CFG scale'], st.Sampler, st.Seed && 'シード ' + st.Seed].filter(Boolean).join(' · ');
+      h += `<section><h3>画像に埋め込まれた生成情報</h3>
+        <div class="out">${esc(IM.meta.prompt)}</div>
+        ${IM.meta.negative_prompt ? `<div class="out neg-out">${esc(IM.meta.negative_prompt)}</div>` : ''}
+        ${sum ? `<p class="note">${esc(sum)}</p>` : ''}
+        ${IM.meta.loras.length ? `<p class="note">使った LoRA：${IM.meta.loras.map(l => `<code>${esc(l.name)}</code>`).join('、')}</p>` : ''}
+        <button class="btn" data-im="meta-all">プロンプトと設定を読み込む</button><button class="btn" data-im="meta-prompt">プロンプトだけ読み込む</button></section>`;
+    }
     // 3. Civitai
     const fam = modelFamily(S.gen.model);
     h += `<section><h3>Civitai で LoRA を探す</h3>
@@ -2041,10 +2172,11 @@
     if (miss.length) toast(`ホストに無い LoRA があります：${miss.join('、')}（Civitai で探せます）`, 6000);
   }
   $('#imFile').addEventListener('change', e => {
+    const done = imPicked || openImage;
     const f = e.target.files && e.target.files[0]; if (!f) return;
     if (f.size > 40e6) { toast('画像が大きすぎます（40MB まで）'); return; }
     const fr = new FileReader();
-    fr.onload = () => inspectImage({ image: String(fr.result), name: f.name });
+    fr.onload = () => done({ image: String(fr.result), name: f.name });
     fr.readAsDataURL(f);
   });
   $('#imBody').addEventListener('submit', e => {
@@ -2055,7 +2187,7 @@
     searchCivitai();
   });
   $('#imBody').addEventListener('change', e => { if (e.target.id === 'civBase') { IM.onlyBase = e.target.checked; renderImage(); } });
-  $('#imBody').addEventListener('click', e => {
+  $('#dlgImage').addEventListener('click', e => {
     const it = e.target.closest('[data-itag]');
     if (it) { const t = it.dataset.itag; if (IM.sel.has(t)) IM.sel.delete(t); else IM.sel.add(t); renderImage(); return; }
     const qd = e.target.closest('[data-qdel]');
@@ -2075,7 +2207,7 @@
       S.pos = P.parse(IM.meta.prompt); S.neg = P.parse(IM.meta.negative_prompt);
       if (k === 'meta-all') { applyMetaSettings(IM.meta.settings || {}); if (S.i2i) { S.i2i = null; save('i2i', null); } }
       renderPrompt(); warnMissingLoras(S.pos);
-      $('#dlgImage').close(); setView(mobile() && k === 'meta-all' ? 'gen' : 'tags');
+      $('#dlgImage').close(); setView('gen');
       toast(k === 'meta-all' ? '画像のプロンプトと設定を読み込みました' : '画像のプロンプトを読み込みました');
     } else if (k === 'tags-replace' || k === 'tags-add') {
       const order = IM.tags.character.concat(IM.tags.general).map(([t]) => t).filter(t => IM.sel.has(t));
@@ -2086,11 +2218,11 @@
         const keep = S.pos.filter(i => { const c = (P.lookup(i.t) || {}).cat; return P.isLora(i) || c === 'quality' || c === 'style'; });
         S.pos = keep.concat(items.filter(i => !keep.some(x => x.t === i.t)));
       } else S.pos = S.pos.concat(items.filter(i => !S.pos.some(x => x.t === i.t)));
-      renderPrompt(); $('#dlgImage').close(); setView('tags');
+      renderPrompt(); $('#dlgImage').close(); setView('gen');
       toast(`${items.length} 個のタグを${k === 'tags-replace' ? '読み込みました（品質・画風のタグは残しています）' : '追加しました'}`, 4000, { label: '元に戻す', fn: undo });
     }
   });
-  document.addEventListener('click', e => { if (e.target.closest('[data-image-open]')) { closeSheet(); openImage(null); } });
+  document.addEventListener('click', e => { if (e.target.closest('[data-image-open]')) pickImage(openImage); });
   $('#dlgImage').addEventListener('close', () => clearTimeout(imPoll));
 
   // ── タグ辞書 ──
@@ -2193,7 +2325,7 @@
   }
   function setPref(k, v) {
     S.prefs[k] = v; save('prefs', S.prefs);
-    $('#app').classList.toggle('blur', !!S.prefs.blur);
+    $('#app').classList.toggle('blur', !!S.prefs.blur); $('#roll').dataset.sig = ''; renderRoll();
     $('#enToggle').setAttribute('aria-pressed', String(!!S.prefs.en));
     if (k === 'adult' && !v && catOf(S.cat) && catOf(S.cat).adult) S.cat = 'quality';
     renderCats(); renderPalette(); renderChips();
@@ -2205,14 +2337,29 @@
     S.cat = b.dataset.cat; save('cat', S.cat); S.series = null;
     S.q = ''; $('#search').value = '';
     renderCats(); renderHint(); renderPalette();
-    $('#palette').scrollTop = 0;
-    if (mobile()) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+    subGoal = null; $('#palette').scrollTop = 0; markSub();
   });
   let searchTimer = null;
   $('#search').addEventListener('input', e => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { S.q = e.target.value; renderCats(); renderHint(); renderPalette(); $('#palette').scrollTop = 0; }, 120);
   });
+  $('#hint').addEventListener('click', e => {
+    if (e.target.closest('[data-editend]')) setEdit(false);
+    if (e.target.closest('[data-tipend]')) { S.tip = false; save('tip', false); renderHint(); }
+  });
+  $('#btnList').addEventListener('click', () => $('#dlgList').showModal());
+  $('#miDan').addEventListener('click', () => {
+    $('#dlgList').close(); if (mobile()) setView('tags');
+    if (!S.online) { toast('ホストPCに接続すると使えます'); return; }
+    if (S.q.trim()) { searchDanbooru(S.q.trim()); return; }
+    $('#search').focus(); toast('名前を入れると、結果の下に「Danbooru で探す」が出ます', 4000);
+  });
+  $('#miStyle').addEventListener('click', () => { $('#dlgList').close(); if (mobile()) setView('tags'); $('#cats [data-cat="style"]').click(); });
+  $('#btnPrompt').addEventListener('click', () => $('#dlgPrompt').showModal());
+  $('#miPresets').addEventListener('click', () => { $('#dlgPrompt').close(); $('#dlgPresets').showModal(); renderPresets(); });
+  $('#miNeg').addEventListener('click', () => { $('#dlgPrompt').close(); $('#dlgNeg').showModal(); renderNegsets(); });
+  $('#negFold').addEventListener('click', () => { S.negOpen = !negOpen(); save('negOpen', S.negOpen); renderChips(); });
   $('#enToggle').addEventListener('click', () => setPref('en', !S.prefs.en));
   $('#editToggle').addEventListener('click', () => setEdit(!S.edit));
   $('#hiddenTags').addEventListener('click', e => {
@@ -2236,7 +2383,8 @@
   const lpCancel = () => { if (lp) { clearTimeout(lp.timer); lp.b.classList.remove('press'); lp = null; } };
   pal.addEventListener('pointermove', e => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) lpCancel(); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => pal.addEventListener(ev, lpCancel));
-  pal.addEventListener('scroll', lpCancel, { passive: true });
+  pal.addEventListener('scroll', () => { lpCancel(); markSub(); }, { passive: true });
+  ['pointerdown', 'wheel'].forEach(ev => pal.addEventListener(ev, () => { subGoal = null; }, { passive: true }));
   pal.addEventListener('click', e => {
     const ds = e.target.closest('[data-delsset]');
     if (ds) {
@@ -2257,7 +2405,8 @@
     const sj = e.target.closest('[data-subjump]');
     if (sj) {
       const g = pal.querySelector(`[data-subg="${sj.dataset.subjump}"]`), nav = pal.querySelector('.subnav');
-      if (g) pal.scrollTo({ top: g.offsetTop - pal.offsetTop - (nav ? nav.offsetHeight : 0) - 4, behavior: 'smooth' });
+      subGoal = +sj.dataset.subjump;
+      if (g) pal.scrollTo({ top: g.offsetTop - (nav ? nav.offsetHeight : 0), behavior: 'smooth' });
       return;
     }
     if (e.target.closest('[data-sback]')) { S.series = null; renderHint(); renderPalette(); pal.scrollTop = 0; return; }
@@ -2306,42 +2455,43 @@
   }, { passive: false }));
 
   // プロンプト欄
-  $('#composer').addEventListener('click', e => {
-    const c = e.target.closest('[data-clear]');
-    if (c && S[c.dataset.clear].length) { S[c.dataset.clear] = []; renderPrompt(); toast('クリアしました', 5000, { label: '元に戻す', fn: undo }); }
+  $('#dlgPrompt').addEventListener('click', e => {
+    const c = e.target.closest('[data-clear]'); if (!c) return;
+    $('#dlgPrompt').close();
+    const all = c.dataset.clear === 'all';
+    if (!S.neg.length && !(all && S.pos.length)) return;
+    if (all) S.pos = [];
+    S.neg = []; renderPrompt(); toast(all ? 'すべて消去しました' : 'ネガティブを消去しました', 5000, { label: '元に戻す', fn: undo });
   });
   ['optSort', 'optUnderscore', 'optBreak'].forEach(id => $('#' + id).addEventListener('change', () => {
     S.opt = { sort: $('#optSort').checked, underscore: $('#optUnderscore').checked, brk: $('#optBreak').checked, artist: S.opt.artist || 'raw' };
     save('opt', S.opt); renderPrompt();
   }));
-  $('#trayOpen').addEventListener('click', openSheet);
-  $('#closeSheet').addEventListener('click', closeSheet);
-  $('#app').addEventListener('click', e => { if (e.target === $('#app')) closeSheet(); });
-
   $('#presets').addEventListener('click', e => {
     const dp = e.target.closest('[data-delpreset]');
     if (dp) { S.lib.presets = S.lib.presets.filter(p => p.id !== dp.dataset.delpreset); libChanged(); toast('プリセットを削除しました'); return; }
     const u = e.target.closest('[data-upreset]');
-    if (u) { const p = S.lib.presets.find(x => x.id === u.dataset.upreset); if (p) applyPreset(p.pos, p.neg, p.name); return; }
-    if (e.target.closest('#clearAll')) { S.pos = []; S.neg = []; renderPrompt(); toast('すべて消去しました', 5000, { label: '元に戻す', fn: undo }); return; }
-    if (e.target.closest('#presetSave')) {
+    if (u) { const p = S.lib.presets.find(x => x.id === u.dataset.upreset); if (p) { $('#dlgPresets').close(); applyPreset(p.pos, p.neg, p.name); } }
+  });
+  $('#presetSave').addEventListener('click', () => {
       openPick('プリセットとして保存', '<form class="row" id="psForm"><input class="input" id="psName" placeholder="プリセットの名前" required><button class="btn primary" type="submit">保存</button></form>', () => false);
       $('#psForm').addEventListener('submit', ev => {
         ev.preventDefault();
         const name = $('#psName').value.trim(); if (!name) return;
-        S.lib.presets.push({ id: 'u' + Date.now().toString(36), name, pos: S.pos.map(x => Object.assign({}, x)), neg: S.neg.map(x => Object.assign({}, x)) });
+        const x = { id: 'u' + Date.now().toString(36), name, pos: S.pos.map(x => Object.assign({}, x)), neg: S.neg.map(x => Object.assign({}, x)) };
+        S.lib.presets.push(x);
         libChanged(); $('#dlgPick').close(); toast(`「${name}」を保存しました`);
       });
       setTimeout(() => $('#psName').focus(), 30);
-    }
   });
 
   $('#negsets').addEventListener('click', e => {
     const d = e.target.closest('[data-delneg]');
     if (d) { S.lib.negsets = S.lib.negsets.filter(x => x.id !== d.dataset.delneg); libChanged(); renderNegsets(); toast('セットを削除しました'); return; }
     const b = e.target.closest('[data-negset]');
-    if (b) { const x = negsetById(b.dataset.negset); if (x) applyNegset(x); return; }
-    if (e.target.closest('#negSave')) {
+    if (b) { const x = negsetById(b.dataset.negset); if (x) { $('#dlgNeg').close(); applyNegset(x); } }
+  });
+  $('#negSave').addEventListener('click', () => {
       if (!S.neg.length) { toast('ネガティブが空です'); return; }
       openPick('ネガティブをセットとして保存', '<form class="row" id="nsForm"><input class="input" id="nsName" placeholder="セットの名前（例：実写用）" required><button class="btn primary" type="submit">保存</button></form>', () => false);
       $('#nsForm').addEventListener('submit', ev => {
@@ -2353,14 +2503,20 @@
         libChanged(); renderNegsets(); $('#dlgPick').close(); toast(old ? `「${name}」を上書きしました` : `「${name}」を保存しました`);
       });
       setTimeout(() => $('#nsName').focus(), 30);
-    }
   });
   $('#negsets').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-negset]')) e.target.click(); });
 
   // 読み込み
-  function openImport() {
-    $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg();
-    $('#dlgImport').showModal();
+  function fillImport(txt) {
+    const r = splitParams(txt);
+    $('#impPos').value = r.pos; $('#impNeg').value = r.neg || '';
+  }
+  async function openImport(noClip) {
+    let txt = '';
+    if (noClip !== true) try { txt = await readClip(); } catch (e) { txt = ''; }
+    fillImport(txt || '');
+    $('#impNote').textContent = txt && txt.trim() ? 'コピーした内容を入れました。直してから読み込んでください。' : '欄を長押し（PCは Ctrl+V）して、プロンプトを貼り付けてください。';
+    if (!$('#dlgImport').open) $('#dlgImport').showModal();
   }
   // 貼り付け1回で反映：クリップボードのプロンプトで置き換え、「元に戻す」を出す
   function applyPasted(txt) {
@@ -2382,8 +2538,7 @@
     let txt = '';
     try { txt = await readClip(); } catch (e) { txt = ''; }
     if (txt && txt.trim() && applyPasted(txt)) return;
-    openImport();
-    toast('クリップボードを読めませんでした。欄を長押し（PCは Ctrl+V）して貼り付けてください', 4000);
+    openImport(true);
     $('#impPos').focus();
   }
   // WebUI の「PNG Info」形式（本文 / Negative prompt: / Steps: …）を分ける
@@ -2398,7 +2553,7 @@
     if (window.AndroidBridge && AndroidBridge.readText) return AndroidBridge.readText() || '';
     return navigator.clipboard.readText();
   }
-  $$('[data-import]').forEach(b => b.addEventListener('click', openImport));
+  $$('[data-import]').forEach(b => b.addEventListener('click', () => openImport()));
   $$('[data-qpaste]').forEach(b => b.addEventListener('click', quickPaste));
   // PC：入力欄の外で Ctrl+V を押したら、そのまま反映する
   document.addEventListener('paste', e => {
@@ -2409,39 +2564,35 @@
     if (txt && txt.trim() && applyPasted(txt)) e.preventDefault();
   });
   $('#impClear').addEventListener('click', () => { $('#impPos').value = ''; $('#impNeg').value = ''; $('#impPos').focus(); });
-  $('#impClip').addEventListener('click', async () => {
-    let txt = '';
-    try { txt = await readClip(); } catch (e) { txt = ''; }
-    if (!txt.trim()) { toast('クリップボードを読めませんでした。欄を長押しして貼り付けてください'); $('#impPos').focus(); return; }
-    const r = splitParams(txt);
-    $('#impPos').value = r.pos;
-    if (r.neg !== null) $('#impNeg').value = r.neg;
-    toast(r.neg !== null ? 'ポジティブとネガティブを貼り付けました' : 'ポジティブに貼り付けました');
+  $('#impNow').addEventListener('click', () => { $('#impPos').value = buildPos(); $('#impNeg').value = buildNeg(); });
+  // 欄に PNG Info 形式を貼り付けたときは、ポジティブとネガティブに分ける
+  $('#impPos').addEventListener('paste', e => {
+    const txt = e.clipboardData && e.clipboardData.getData('text');
+    if (txt && splitParams(txt).neg !== null) { e.preventDefault(); fillImport(txt); }
   });
   $('#impApply').addEventListener('click', () => {
-    S.pos = P.parse($('#impPos').value); S.neg = P.parse($('#impNeg').value);
-    renderPrompt();
-    $('#dlgImport').close(); toastLoaded(S.pos.length + S.neg.length);
+    const p = P.parse($('#impPos').value), n = P.parse($('#impNeg').value);
+    if (!p.length && !n.length) { toast('プロンプトが空です'); return; }
+    if (p.length) S.pos = p;
+    if (n.length) S.neg = n;
+    renderPrompt(); renderLoraItems();
+    $('#dlgImport').close(); toastLoaded(p.length + n.length);
   });
   // LoRA
   $('#loraRefresh').addEventListener('click', () => openLora(true));
   $('#loraSearch').addEventListener('input', renderLoraItems);
   $('#loraItems').addEventListener('click', e => {
     const b = e.target.closest('[data-lora]'); if (!b) return;
-    const t = `<lora:${b.dataset.lora}>`;
-    if (S.pos.some(x => x.t === t)) S.pos = S.pos.filter(x => x.t !== t);
-    else {
-      S.pos.push({ t, w: 0.8 });
-      const trig = catEntry('l', b.dataset.lora).trig;
-      if (trig && !S.pos.some(x => x.t.toLowerCase() === trig.toLowerCase())) { S.pos.push({ t: trig }); toast(`呼び出しワード「${trig}」も入れました`, 3000); }
-    }
-    renderPrompt(); renderLoraItems();
+    toggleLora(b.dataset.lora);
   });
   $('#modelItems').addEventListener('click', e => {
     const b = e.target.closest('[data-model]'); if (!b) return;
     $('#dlgModel').close(); setGen('model', b.dataset.model);
   });
-  $('#btnAdv').addEventListener('click', () => { renderGen(); $('#dlgAdv').showModal(); });
+  $('#genMain').addEventListener('click', e => {
+    const m = e.target.closest('[data-model]'), l = e.target.closest('[data-lora]');
+    if (m) { if (m.dataset.model !== S.gen.model) setGen('model', m.dataset.model); } else if (l) toggleLora(l.dataset.lora);
+  });
 
   // ギャラリー・ビューア
   // タップで開く（選択中は選ぶ・外す）、長押し・右クリックで選択を始める
@@ -2502,6 +2653,7 @@
     if (Math.abs(dx) > 60) $(dx < 0 ? '#vNext' : '#vPrev').click();
   });
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && S.view === 'gallery' && !document.querySelector('dialog[open]')) { if (S.galSel) setGalSel(false); else setView('gen'); return; }
     if ($('#dlgView').open) { if (e.key === 'ArrowLeft') $('#vPrev').click(); if (e.key === 'ArrowRight') $('#vNext').click(); }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) generate();
     const typing = e.target.closest && e.target.closest('input, textarea, select');
@@ -2512,7 +2664,6 @@
   });
 
   // 設定
-  $('#connPill').addEventListener('click', openSettings);
   $('#btnSettings').addEventListener('click', openSettings);
   $('#sTest').addEventListener('click', async () => {
     Api.setConn($('#sBase').value, $('#sKey').value);
@@ -2571,15 +2722,16 @@
   window.onAndroidBack = function () {
     const open = $$('dialog[open]');
     if (open.length) { open[open.length - 1].close(); return true; }
-    if ($('#app').classList.contains('sheet')) { closeSheet(); return true; }
     if (S.edit) { setEdit(false); return true; }
     if (S.galSel && S.view === 'gallery') { setGalSel(false); return true; }
-    if (S.cat === 'series' && S.series != null && !S.q) { S.series = null; renderHint(); renderPalette(); return true; }
+    if (S.view === 'gallery') { setView('gen'); return true; }
+    if (S.wmode) { S.wmode = false; renderChips(); return true; }
+    if (S.cat === 'series' && S.series != null && !S.q && (S.view === 'tags' || !mobile())) { S.series = null; renderHint(); renderPalette(); return true; }
     if (S.q) { S.q = ''; $('#search').value = ''; renderCats(); renderHint(); renderPalette(); return true; }
-    if (mobile() && S.view !== 'tags') { setView('tags'); return true; }
+    if (S.view !== 'gen') { setView('gen'); return true; }
     return false;
   };
-  matchMedia('(max-width: 1000px)').addEventListener('change', () => { if (!mobile() && S.view === 'gen') setView('tags'); closeSheet(); });
+  matchMedia('(max-width: 899px)').addEventListener('change', () => { if (S.view === 'tags') setView('gen'); renderChips(); });
 
   // ── 起動 ──
   if (S.cat !== 'fav' && !catOf(S.cat)) S.cat = 'quality';
@@ -2588,7 +2740,7 @@
   $('#optSort').checked = S.opt.sort; $('#optUnderscore').checked = S.opt.underscore; $('#optBreak').checked = S.opt.brk;
   $('#app').classList.toggle('blur', !!S.prefs.blur);
   $('#enToggle').setAttribute('aria-pressed', String(!!S.prefs.en));
-  renderPresets(); renderHint(); renderPalette(); renderPrompt(); setView('tags'); showOffline(null); renderQueue();
+  renderPresets(); renderHint(); renderPalette(); renderPrompt(); setView('gen'); showOffline(null); renderQueue();
   bootDict();
   if (Api.isAndroid && !Api.configured()) setTimeout(openSettings, 300);
   connect();

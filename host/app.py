@@ -34,7 +34,7 @@ def open_window(url: str) -> bool:
         return False
     storage = server.data_dir() / "webview"
     storage.mkdir(exist_ok=True)
-    webview.create_window("Prompt Atelier", url, width=1440, height=900, min_size=(900, 600), background_color="#111419")
+    webview.create_window("Prompt Atelier", url, width=1440, height=900, min_size=(900, 600), background_color="#141414")
     try:
         # private_mode=False にしないと、タグの並びや設定が保存されない
         webview.start(private_mode=False, storage_path=str(storage))

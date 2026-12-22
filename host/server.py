@@ -441,6 +441,7 @@ class Jobs:
         out["prompt"] = (p.get("prompt") or "")[:160]
         out["i2i"] = bool(p.get("init_file"))
         out["ref"] = bool(p.get("ref_file"))
+        out["width"], out["height"] = p.get("width"), p.get("height")  # 生成中の枠の縦横比に使う
         if j["state"] == "queued":
             out["queue_pos"] = sum(1 for o in self.order if self.jobs[o]["state"] in ("queued", "running")
                                    and self.order.index(o) < self.order.index(j["id"]))
@@ -863,7 +864,7 @@ class Ipa:
             st = self.status()
             if st["restart_needed"]:
                 raise ValueError("IP-Adapter は入っていますが、Forge がまだ読み込んでいません。Forge を再起動してください")
-            raise ValueError("Forge に IP-Adapter が入っていません（生成画面の「画風の参照」から入れられます）")
+            raise ValueError("Forge に IP-Adapter が入っていません（プロンプトの先頭の「画風」を押すと入れられます）")
         module, model = ch
         return {"enabled": True, "module": module, "model": model, "weight": max(0.0, min(1.5, weight)),
                 "image": base64.b64encode(src.read_bytes()).decode("ascii"),
