@@ -291,14 +291,19 @@ textarea.input { resize: vertical; font-family: var(--f-mono); font-size: 12.5px
 .dock { position: relative; background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: var(--r) var(--r) 0 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
 .dock-prog { position: absolute; left: 0; right: 0; top: 0; }
 .dock-prog .bar { border-radius: var(--r) var(--r) 0 0; height: 3px; }
-.dock-row { display: flex; align-items: center; gap: 12px; }
-.dock .gen-fields { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; flex: 1; min-width: 0; }
+/* 項目とボタンを同じ行に流し、幅が足りなければ折り返す（分けて置くと、狭い画面で項目がボタンの下に潜る） */
+.dock-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.dock .gen-fields { display: contents; }
+.dock .aspects { flex-wrap: wrap; }
+.dock-act { display: flex; align-items: center; justify-content: flex-end; gap: 8px 12px; flex-wrap: wrap; margin-left: auto; min-width: 0; }
 .dock .field { flex-direction: row; align-items: center; gap: 6px; }
 .dock .field > label, .dock .lab { white-space: nowrap; }
 .dock select.input { width: auto; max-width: 260px; padding: 6px 8px; }
 .dock [data-generate] { padding: 9px 28px; font-size: 14px; }
-.dock-t { min-width: 0; }
-.thumbs { display: flex; gap: 4px; margin-left: auto; }
+.dock-t { flex: 0 1 auto; min-width: 0; }
+.dock-t:empty { display: none; }
+.thumbs { display: flex; gap: 4px; }
+.thumbs:empty { display: none; }
 .thumbs img { width: 36px; height: 48px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); cursor: zoom-in; }
 
 @media (max-width: 1360px) {

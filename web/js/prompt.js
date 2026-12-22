@@ -87,7 +87,7 @@
     const place = !!b && m.cat === b.cat && !m.sub;
     const o = { t: m.t, ja: m.ja || (b ? b.ja : m.t), cat: m.cat, count: b ? b.count : 0, adult: !!(b && b.adult) || !!(CAT[m.cat] && CAT[m.cat].adult),
       own: !b, edited: !!b, place, series: '', sub: '' };
-    if (m.cat === 'character') o.series = m.sub ? norm(m.sub) : (b && b.series) || qualifier(m.key);
+    if (m.cat === 'character') { o.series = m.sub ? norm(m.sub) : (b && b.series) || qualifier(m.key); o.sja = m.sja; }
     else if (place) { o.sub = b.sub; o.series = b.series; }
     else o.sub = m.sub || subOf(m.key, m.cat);
     return o;

@@ -324,7 +324,7 @@
       if (g) {
         const name = g.series ? g.series.ja || g.series.t : 'その他の作品';
         let h = `<div class="sback"><button class="btn sm" data-sback>← 作品の一覧</button><b>${esc(name)}</b><small>${cntText(g)}</small></div>`;
-        if (g.series) h += group('作品名', tagBtn(g.series.t, g.series.ja, { own: g.series.own }));
+        if (g.series && !hasJa(g.series.t)) h += group('作品名', tagBtn(g.series.t, g.series.ja, { own: g.series.own }));
         if (g.chars.length) h += group('キャラクター', byUse(g.chars, e => e.t).map(e => tagBtn(e.t, e.ja, { own: e.own })).join(''), 'よく使う順');
         if (g.costumes.length) h += group('衣装', byUse(g.costumes, e => e.t).map(e => tagBtn(e.t, e.ja)).join(''), 'よく使う順');
         if (!g.chars.length && !g.costumes.length) h += '<p class="empty">この作品のキャラクターは辞書にありません。</p>';
@@ -341,7 +341,7 @@
       if (g.series && !g.chars.length && !g.costumes.length) return tagBtn(g.series.t, g.series.ja, { own: g.series.own });
       const en = g.series ? g.series.t : '', label = g.series ? g.series.ja || en : 'その他の作品';
       const sub = S.prefs.en && en && label !== en ? `<span class="en">${esc(en)}</span>` : '';
-      return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${cntText(g)} ›</span></button>`;
+      return `<button class="tag sitem" data-series="${esc(keyOf(g))}"${en && !hasJa(en) ? ` data-en="${esc(en)}"` : ''} title="${esc(en || label)}"><span class="ja">${esc(label)}</span>${sub}<span class="cnt">${cntText(g)} ›</span></button>`;
     }).join(''), `${gs.length} 作品・よく使う順`);
     return html;
   }
@@ -695,13 +695,23 @@
     const sub = r.cat === 'character' ? (r.sub ? r.sja || seriesName(r.sub) : 'その他の作品') : r.sub || '';
     return c.name + (sub ? ' › ' + sub : '');
   }
+  const seriesList = () => P.seriesGroups(true).filter(g => g.series).map(g => [g.series.key, g.series.ja || g.series.t]);
+  // 作品を決める。辞書に無い作品は、キャラクターと一緒に名前も控えておく（作品の見出しはその名前で作る）
+  function setSeries(r, key, name) { r.sub = key; r.sja = !key || P.isSeries(key) ? '' : name || key; r.touched = true; }
+  function typeSeries(r, text) {
+    r.typed = text;
+    const n = text.trim(), hit = seriesList().find(x => x[1] === n || x[0] === P.norm(n));
+    if (hit) setSeries(r, hit[0], hit[1]); else setSeries(r, P.norm(n), n);
+  }
   function placeHtml(r, i) {
     const c = CATS.find(x => x.id === r.cat) || {};
     let h = `<div class="field"><div class="lab">カテゴリ</div><div class="rgrid">${regCats().map(x => `<button type="button" class="btn sm ${x.id === r.cat ? 'on' : ''}" data-rc="${esc(x.id)}">${esc(x.name)}</button>`).join('')}</div></div>`;
     if (r.cat === 'character') {
-      const list = P.seriesGroups(true).filter(g => g.series).map(g => [g.series.key, g.series.ja || g.series.t]);
+      const list = seriesList();
       if (r.sub && !list.some(x => x[0] === r.sub)) list.unshift([r.sub, r.sja || r.sub]);
-      h += `<div class="field"><label for="rs${i}">作品</label><select class="input" id="rs${i}" data-rs><option value="">その他の作品</option>${list.map(([k, n]) => `<option value="${esc(k)}" ${k === r.sub ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
+      h += `<div class="field"><label for="rs${i}">作品</label><select class="input" id="rs${i}" data-rs><option value="">その他の作品</option><option value="+" ${r.typing ? 'selected' : ''}>一覧に無い作品を入力する</option>${list.map(([k, n]) => `<option value="${esc(k)}" ${k === r.sub && !r.typing ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
+        + (r.typing ? `<input class="input" id="rn${i}" data-rn value="${esc(r.typed || '')}" placeholder="作品名（日本語でも英語でも）" aria-label="作品名" autocomplete="off">` : '')
+        + (r.look ? `<p class="note">${r.look === 'busy' ? 'Danbooru で作品を調べています…' : 'Danbooru で見つかった作品を入れました。違うときは選び直してください。'}</p>` : '') + '</div>';
       return h;
     }
     const subs = (c.subs || []).map(x => [x, x]);
@@ -712,7 +722,7 @@
     const c = e.target.closest('[data-rc]'), s = e.target.closest('[data-rsub]');
     if (c) {
       if (c.dataset.rc === r.cat) return false;
-      r.cat = c.dataset.rc; r.touched = true;
+      r.cat = c.dataset.rc; r.touched = true; r.typing = false;
       r.sub = r.cat === 'character' ? r.ser || '' : r.b && r.cat === r.b.cat ? r.b.sub : P.subOf(r.t, r.cat);
       return true;
     }
@@ -754,7 +764,7 @@
   }
   let regComposing = false, regLater = false;
   $('#dlgReg').addEventListener('compositionstart', () => { regComposing = true; });
-  $('#dlgReg').addEventListener('compositionend', () => { regComposing = false; if (regLater) { regLater = false; setTimeout(renderRegister); } });
+  $('#dlgReg').addEventListener('compositionend', () => { regComposing = false; if (regLater) { regLater = false; setTimeout(() => (FIX ? renderFix() : renderRegister())); } });
   const REG_NOTE = {
     busy: 'Danbooru で日本語名と分類を調べています…',
     ok: 'Danbooru で調べた内容を入れました。違うところを直して登録してください。',
@@ -762,18 +772,25 @@
     err: 'Danbooru で調べられなかったため、分類は英語の語から推測しています。',
   };
   const REG_STATE = { busy: '', sure: '分類は確定', guess: '分類は推測', none: 'Danbooru に無い語' };
+  // 作り直す前の入力位置とスクロールを控え、作り直したあとに戻す
+  function regFocus() {
+    const f = document.activeElement, keep = f && f.closest && f.closest('#regBody') && f.id ? [f.id, f.selectionStart] : null, top = $('#regBody').scrollTop;
+    return () => {
+      $('#regBody').scrollTop = top;
+      const el = keep && document.getElementById(keep[0]);
+      if (el) { el.focus({ preventScroll: true }); if (keep[1] != null && el.setSelectionRange) el.setSelectionRange(keep[1], keep[1]); }
+    };
+  }
   function renderRegister() {
     if (!REG) return;
     const { rows, into } = REG, many = rows.length > 1, n = rows.filter(r => r.on).length;
-    const f = document.activeElement, keep = f && f.closest && f.closest('#regBody') && f.id ? [f.id, f.selectionStart] : null, top = $('#regBody').scrollTop;
+    const back = regFocus();
     openReg(many ? `辞書に無いタグ ${rows.length}` : 'タグを登録', `<p class="note">${REG_NOTE[REG.note]}</p>` + rows.map((r, i) =>
       `<div class="reg ${r.on ? '' : 'off'}" data-ri="${i}"><label class="reg-h">${many ? `<input type="checkbox" data-ron id="ro${i}" ${r.on ? 'checked' : ''}>` : ''}<code>${esc(r.t)}</code><span class="reg-s ${r.state}">${REG_STATE[r.state]}</span></label>`
       + `<input class="input" id="rj${i}" data-rj value="${esc(r.ja)}" placeholder="日本語名（空なら英語のまま）" aria-label="${esc(r.t)} の日本語名" autocomplete="off">`
       + `<button type="button" class="reg-p" data-ropen aria-expanded="${r.open}"><span>${esc(placeText(r))}</span><em>${r.open ? '閉じる' : '変える'}</em></button>${r.open ? placeHtml(r, i) : ''}</div>`).join(''),
       `<button type="button" class="btn primary grow" data-rgo ${n ? '' : 'disabled'}>${many ? `${n} 個を登録` : into ? `登録して${into === 'neg' ? 'ネガティブ' : 'プロンプト'}に入れる` : '登録'}</button>`);
-    $('#regBody').scrollTop = top;
-    const el = keep && document.getElementById(keep[0]);
-    if (el) { el.focus({ preventScroll: true }); if (keep[1] != null && el.setSelectionRange) el.setSelectionRange(keep[1], keep[1]); }
+    back();
   }
   function saveMine(r) {
     dropMine(r.t);
@@ -799,13 +816,26 @@
     const b = P.base(t), k = P.norm(t), m = Object.values(S.lib.mytags).flat().find(x => P.norm(x[0]) === k);
     FIX = { t: b ? b.t : t, b, ja: P.jaLabel(t), cat: i.cat, sub: i.cat === 'character' ? i.series : i.sub, ser: i.series, sja: (m && m[3]) || '',
       edited: P.isEdited(t) };
+    if (FIX.cat === 'character' && !FIX.sub && S.online) lookupSeries(FIX);
     renderFix();
   }
+  // 作品の決まっていないキャラクターは、直す画面を開いたときに Danbooru で作品を調べる
+  async function lookupSeries(f) {
+    f.look = 'busy';
+    let x = null;
+    try { x = (await Api.danLookup([f.t])).items[0]; } catch (e) { /* 見つからないときは手で選ぶ */ }
+    if (FIX !== f) return;
+    f.look = '';
+    if (x && x.series && f.cat === 'character' && !f.touched) {
+      f.ser = P.norm(x.series); setSeries(f, f.ser, x.series_ja || x.series); f.look = 'ok';
+    }
+    if (regComposing) regLater = true; else renderFix();
+  }
   function renderFix() {
-    const f = FIX, orig = f.b && f.b.ja !== f.t ? f.b.ja : '', top = $('#regBody').scrollTop;
+    const f = FIX, orig = f.b && f.b.ja !== f.t ? f.b.ja : '', back = regFocus();
     openReg('タグを直す', `<p class="note"><code>${esc(f.t)}</code></p><div class="field"><label for="fixJa">日本語名</label><input class="input" id="fixJa" value="${esc(f.ja)}" placeholder="${orig ? `空なら「${esc(orig)}」` : '空なら英語のまま'}" autocomplete="off"></div>${placeHtml(f, 'f')}`,
       `${f.edited ? '<button type="button" class="btn" data-fixorig>元の設定に戻す</button>' : ''}<button type="button" class="btn primary grow" data-fixsave>保存</button>`);
-    $('#regBody').scrollTop = top;
+    back();
   }
   function doFix(orig) {
     const before = libSnap(), f = FIX, b = f.b;
@@ -835,11 +865,22 @@
   $('#dlgReg').addEventListener('input', e => {
     if (e.target.id === 'fixJa' && FIX) { FIX.ja = e.target.value; return; }
     const el = e.target.closest('[data-ri]'), r = REG && el && REG.rows[+el.dataset.ri];
+    if (e.target.matches('[data-rn]') && (FIX || r)) {
+      typeSeries(FIX || r, e.target.value);
+      if (r) el.querySelector('.reg-p span').textContent = placeText(r);
+      return;
+    }
     if (r && e.target.matches('[data-rj]')) { r.ja = e.target.value; r.jaTouched = true; }
   });
   $('#dlgReg').addEventListener('change', e => {
     const el = e.target.closest('[data-ri]'), r = REG && el && REG.rows[+el.dataset.ri];
-    if (e.target.matches('[data-rs]')) { const x = FIX || r; if (x) { x.sub = e.target.value; x.touched = true; if (!FIX) renderRegister(); } return; }
+    if (e.target.matches('[data-rs]')) { const x = FIX || r; if (!x) return;
+      const id = e.target.id.replace('rs', 'rn'), v = e.target.value; x.look = ''; x.typing = v === '+';
+      if (x.typing) typeSeries(x, x.typed || ''); else setSeries(x, v, v && e.target.selectedOptions[0].textContent);
+      if (FIX) renderFix(); else renderRegister();
+      if (x.typing) document.getElementById(id).focus();
+      return;
+    }
     if (r && e.target.matches('[data-ron]')) { r.on = e.target.checked; renderRegister(); }
   });
   $('#dlgReg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'fixJa' && !e.isComposing) { e.preventDefault(); doFix(false); } });
@@ -858,7 +899,7 @@
     const info = lora || grp ? null : P.lookup(t), un = !info && !lora && !grp, gone = !!info && P.isHidden(t);
     $('#tagWhere').hidden = lora || grp;
     $('#tagWhere').innerHTML = un ? '<b>辞書に無いタグです。</b>登録しなくても生成には使えます。'
-      : info ? `${esc(placeText({ cat: info.cat, sub: info.cat === 'character' ? info.series : info.sub }))}${info.own ? '　<b>自分で足したタグ</b>' : info.edited ? '　<b>直したタグ</b>' : ''}` : '';
+      : info ? `${esc(placeText({ cat: info.cat, sub: info.cat === 'character' ? info.series : info.sub, sja: info.sja }))}${info.own ? '　<b>自分で足したタグ</b>' : info.edited ? '　<b>直したタグ</b>' : ''}` : '';
     $('#tagReg').hidden = !un; $('#tagEdit').hidden = !info;
     $('#tagDel').textContent = gone ? '一覧に戻す' : '消す'; $('#tagDel').classList.toggle('danger', !gone);
     $('#tagDelNote').hidden = !info;

@@ -216,6 +216,7 @@ SERIES_MERGE = [(re.compile(p), parent) for p, parent in [
     (r"^(library_of_ruina|limbus_company|lobotomy_corporation)$", "project_moon"),
     (r"^(marvel_cinematic_universe|spider-man_\(series\)|spider-verse|x-men)$", "marvel"),
     (r"^(naruto|naruto_shippuuden|boruto:_naruto_next_generations)$", "naruto_(series)"),
+    (r"^alice's_adventures_in_wonderland$", "alice_in_wonderland"),  # Danbooru での改名後の名前
     (r"^atelier_ryza", "atelier_(series)"),
     (r"^baldur's_gate_3$", "baldur's_gate"),
     (r"^bishoujo_senshi_sailor_moon_s$", "bishoujo_senshi_sailor_moon"),
@@ -236,6 +237,21 @@ SERIES_MERGE = [(re.compile(p), parent) for p, parent in [
     (r"^touhou_\(pc-98\)$", "touhou"),
     (r"^project_diva_\(series\)$", "vocaloid"),
 ]]
+
+
+# 件数が MIN_SERIES に届かなくても辞書に入れる作品。キャラだけが辞書に残り、入れる作品が無かったもの。
+# 値は danbooru.csv に無いときに使う件数
+EXTRA_SERIES = {
+    "alice's_adventures_in_wonderland": 5167, "little_red_riding_hood_(fairy_tale)": 2913, "ijiranaide_nagatoro-san": 2534,
+    "frozen_(disney)": 2127, "bayonetta_(series)": 2125, "shantae_(series)": 2962, "karakai_jouzu_no_takagi-san": 2298,
+    "ghost_in_the_shell": 2670, "tera_online": 1534, "tate_no_yuusha_no_nariagari": 5073, "godzilla_(series)": 2719,
+    "mahou_tsukai_no_yoru": 2943, "majo_no_tabitabi": 2178, "dagashi_kashi": 1800, "amagi_brilliant_park": 1967,
+    "kannagi": 1693, "boku_no_kokoro_no_yabai_yatsu": 2414, "among_us": 2146, "little_nuns_(diva)": 1907,
+    "kimi_no_na_wa.": 1556, "the_ring": 1997, "ib_(kouri)": 2084, "seishun_buta_yarou": 2173, "xenosaga": 1938,
+    "violet_evergarden_(series)": 1325, "kino_no_tabi": 1428, "serial_experiments_lain": 1713, "va-11_hall-a": 2189,
+    "kin-iro_mosaic": 2238, "fushigi_no_umi_no_nadia": 1286, "tamako_market": 1702, "tensei_shitara_slime_datta_ken": 2513,
+    "kill_me_baby": 2395,
+}
 
 
 COSTUME_NAME = re.compile(r"(uniform|outfit|costume|attire|garb|suit|swimsuit|armor)$")
@@ -536,6 +552,10 @@ def main():
             continue
         if (cat == 0 and count >= MIN_GENERAL) or (cat == 4 and count >= MIN_CHARACTER) or (cat == 3 and count >= MIN_SERIES):
             pick.append((name, cat, count))
+    have = {n for n, c, _ in pick if c == 3}
+    csv_count = {n: k for n, c, k in rows if c == 3}
+    pick += [(n, 3, csv_count.get(n, k)) for n, k in EXTRA_SERIES.items() if n not in have]
+    pick.sort(key=lambda x: -x[2])
     print(f"対象: {len(pick)} 件")
 
     gcat: dict[str, str] = {}
