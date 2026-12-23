@@ -111,10 +111,9 @@ def main():
         win = psutil.Process(subprocess.Popen([exe], env=env).pid)
         until(window, 60, "もう一度起動しても操作画面が開かない")
         t = time.time()
-        until(drawn, 90, "操作画面の中身が出ない")
+        time.sleep(4)   # 開く途中は、後ろの画面が透けて写る
+        until(lambda: drawn() and (time.sleep(1) or drawn()), 90, "操作画面の中身が出ない")
         print(f"     中身が出るまで {time.time() - t:.1f} 秒")
-        time.sleep(3)
-        drawn()
         ps = tree(win)
         print(f"ok   もう一度起動すると操作画面が開く（窓の側 {mb(ps)} MB、プロセス {len(ps)}）")
         ctypes.windll.user32.PostMessageW(ctypes.c_void_p(window()), 0x10, 0, 0)
