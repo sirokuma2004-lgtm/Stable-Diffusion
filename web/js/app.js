@@ -507,8 +507,8 @@
     it.w = w; coalesce = true; renderPrompt();
   }
   function removeChip(type, t) {
-    const it = S[type].find(x => x.t === t); if (!it) return;
-    S[type] = S[type].filter(x => x.t !== t);
+    if (!S[type].some(x => x.t === t)) return;
+    dropItem(type, t);
     renderPrompt(); renderLoraItems();
     toast('', 3500, { label: '元に戻す', fn: undo });
   }
@@ -1002,7 +1002,7 @@
     if (b) tagPicked(b, type); else pressTag(t, type);
   }));
   $('#tagRemove').addEventListener('click', () => {
-    S[tagCtx.type] = S[tagCtx.type].filter(x => x.t !== tagCtx.t);
+    dropItem(tagCtx.type, tagCtx.t);
     renderPrompt(); renderLoraItems(); $('#dlgTag').close();
   });
   $('#tagFav').addEventListener('click', () => {
@@ -2154,13 +2154,31 @@
     return S.loras.filter(l => !q || l.name.toLowerCase().includes(q) || (l.alias || '').toLowerCase().includes(q) || lineOf('l', l.name).toLowerCase().includes(q))
       .map(l => [l, fits(l)]).sort((a, b) => b[1] - a[1]);
   }
+  // プロンプトから1つ外す。LoRA なら呼び出しワードも外し、その語を返す。
+  // 残すのは、ほかの LoRA も同じ語で呼び出すときと、ふつうのタグと同じ語を自分で入れてあったとき（by は LoRA と一緒に入れた印）
+  function dropItem(type, t) {
+    const it = S[type].find(x => x.t === t);
+    S[type] = S[type].filter(x => x.t !== t);
+    if (type !== 'pos' || !it || !P.isLora(it)) return '';
+    const name = P.loraName(t), split = w => String(w || '').split(',').map(P.norm).filter(Boolean), trigOf = n => catEntry('l', n).trig;
+    const mine = new Set(split(trigOf(name))), others = new Set(Array.from(activeLoras().keys()).flatMap(n => split(trigOf(n))));
+    const gone = S.pos.filter(x => {
+      if (P.isLora(x) || P.isGroup(x)) return false;
+      const w = split(x.t); if (!w.length || w.every(k => others.has(k))) return false;
+      return x.by === name || (w.every(k => mine.has(k)) && !P.lookup(x.t));
+    });
+    S.pos = S.pos.filter(x => !gone.includes(x));
+    return gone.map(x => x.t).join('、');
+  }
   function toggleLora(name) {
     const t = `<lora:${name}>`;
-    if (S.pos.some(x => x.t === t)) S.pos = S.pos.filter(x => x.t !== t);
-    else {
+    if (S.pos.some(x => x.t === t)) {
+      const gone = dropItem('pos', t);
+      if (gone) toast(`呼び出しワード「${gone}」も外しました`, 3500, { label: '元に戻す', fn: undo });
+    } else {
       S.pos.push({ t, w: 0.8 });
       const trig = catEntry('l', name).trig;
-      if (trig && !S.pos.some(x => x.t.toLowerCase() === trig.toLowerCase())) { S.pos.push({ t: trig }); toast(`呼び出しワード「${trig}」も入れました`, 3000); }
+      if (trig && !S.pos.some(x => x.t.toLowerCase() === trig.toLowerCase())) { S.pos.push({ t: trig, w: 1, by: name }); toast(`呼び出しワード「${trig}」も入れました`, 3000); }
     }
     renderPrompt(); renderLoraItems();
   }
