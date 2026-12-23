@@ -273,15 +273,27 @@
     el.innerHTML = h; el.hidden = !h;
   }
 
-  // お気に入りのタグ。カテゴリの並び順でまとめる
-  const favCat = t => (P.lookup(t) || {}).cat || 'other';
+  // お気に入りのタグ。カテゴリの並び順でまとめ、キャラと衣装は作品ごとに分ける
   function renderFavs() {
     const list = S.lib.favs.filter(t => okTag(t));
     if (!list.length) return '<p class="empty">お気に入りのタグはまだありません。<br>タグを長押し（PCは右クリック）して「お気に入りに入れる」を押すと、ここに並びます。</p>';
-    const order = visibleCats().map(c => c.id), by = new Map();
-    byUse(list).forEach(t => { const c = favCat(t); if (!by.has(c)) by.set(c, []); by.get(c).push(t); });
-    return Array.from(by.keys()).sort((a, b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999))
-      .map(c => group((catOf(c) || { name: 'その他' }).name, by.get(c).map(t => tagBtn(t, P.jaLabel(t), { own: P.isOwn(t) })).join(''))).join('');
+    const btns = l => l.map(t => tagBtn(t, P.jaLabel(t), { own: P.isOwn(t) })).join('');
+    const work = new Map(), by = new Map(), sers = new Map(), alone = [];
+    P.seriesGroups(true).forEach(g => { if (g.series) work.set(P.norm(g.series.t), g); g.chars.concat(g.costumes).forEach(e => work.set(P.norm(e.t), g)); });
+    byUse(list).forEach(t => {
+      const g = work.get(P.norm(t)), c = (P.lookup(t) || {}).cat || 'other', to = g || c === 'character' ? sers : by, k = to === by ? c : g || null;
+      if (!to.has(k)) to.set(k, []); to.get(k).push(t);
+    });
+    // 作品名のタグは、その作品の先頭に置く。キャラも衣装も入れていない作品は「作品」にまとめる
+    const isName = (g, t) => !!(g && g.series) && P.norm(g.series.t) === P.norm(t), many = [];
+    sers.forEach((l, g) => { if (l.length === 1 && isName(g, l[0])) alone.push(l[0]); else many.push([g, l.filter(t => isName(g, t)).concat(l.filter(t => !isName(g, t)))]); });
+    const sum = l => l.reduce((n, t) => n + useOf(t), 0), rest = g => (g && g.series ? 0 : 1);
+    many.sort((a, b) => rest(a[0]) - rest(b[0]) || sum(b[1]) - sum(a[1]));
+    const works = many.map(([g, l]) => group(rest(g) ? 'その他の作品' : g.series.ja || g.series.t, btns(l))).join('') + (alone.length ? group('作品', btns(alone)) : '');
+    if (works) by.set('series', null);
+    const order = visibleCats().map(c => c.id), at = c => order.indexOf(c) + 1 || 999;
+    return Array.from(by.keys()).sort((a, b) => at(a) - at(b))
+      .map(c => (c === 'series' ? works : group((catOf(c) || { name: 'その他' }).name, btns(by.get(c))))).join('');
   }
   function toggleTagFav(t) {
     const on = S.lib.favs.includes(t);

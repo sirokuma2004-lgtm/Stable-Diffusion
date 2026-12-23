@@ -516,6 +516,11 @@ class Jobs:
             out.update(self._progress(sub))
         return out
 
+    def busy(self) -> int:
+        """まだ終わっていない生成（生成中と順番待ち）の数"""
+        with self.lock:
+            return sum(1 for j in self.jobs.values() if j["state"] not in self.FINISHED)
+
     def list(self) -> list[dict]:
         """待っている・生成中のジョブと、10分以内に終わったジョブ"""
         cutoff = time.time() - 600
@@ -1871,7 +1876,12 @@ class Handler(BaseHTTPRequestHandler):
             st = out["tagger"]
             try:
                 if st["builtin"] and st["ready"]:
-                    out["tags"] = app.tagger.tag(data)
+                    try:
+                        out["tags"] = app.tagger.tag(data)
+                    except tagger.Unavailable:
+                        log.exception("内蔵の推定を使えません。Forge の推定に切り替えます")
+                        out["tagger"] = app.tagger.status()
+                        out["tags"] = tagger.forge_tags(app.forge, data)
                 elif not st["builtin"]:
                     out["tags"] = tagger.forge_tags(app.forge, data)
             except Exception as e:  # noqa: BLE001

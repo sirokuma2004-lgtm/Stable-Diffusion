@@ -66,8 +66,12 @@ jobs:
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name PromptAtelier --icon host/icon.ico
-          --add-data "web;web" --paths host --hidden-import tagger --collect-binaries onnxruntime
+          --add-data "web;web" --paths host --hidden-import tagger --hidden-import pystray._win32 --collect-binaries onnxruntime
           host/app.py
+      - name: Check exe
+        run: |
+          pip install psutil==6.1.0
+          python tools/check_exe.py dist/PromptAtelier.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows

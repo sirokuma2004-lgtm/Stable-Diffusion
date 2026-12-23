@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import base64
 import csv
+import importlib.util
 import io
 import json
 import logging
+import multiprocessing
+import os
 import re
 import threading
 import urllib.request
@@ -29,6 +32,7 @@ log = logging.getLogger("atelier")
 MODEL = "wd-vit-tagger-v3"
 REPO = f"https://huggingface.co/SmilingWolf/{MODEL}/resolve/main/"
 FILES = ("selected_tags.csv", "model.onnx")
+IDLE = float(os.environ.get("ATELIER_TAGGER_IDLE") or 600)   # 推定用のプロセスを残しておく秒数
 GENERAL_THRESHOLD = 0.35
 CHARACTER_THRESHOLD = 0.5   # キャラクターは候補として広めに拾う（0.75 未満は画面で未選択にする）
 # 顔文字のタグはアンダースコアがそのまま意味を持つので、空白にしない
@@ -38,20 +42,21 @@ RATING_JA = {"general": "全年齢", "sensitive": "センシティブ", "questio
 
 
 def ort_available() -> bool:
-    try:
-        import numpy  # noqa: F401
-        import onnxruntime  # noqa: F401
-        return Image is not None
-    except Exception:
-        return False
+    """内蔵の推定に要る部品が入っているか。読み込むと重いので、あるかどうかだけを見る"""
+    return Image is not None and all(importlib.util.find_spec(m) for m in ("numpy", "onnxruntime"))
+
+
+class Unavailable(RuntimeError):
+    """部品はあるのに読み込めない（このPCでは内蔵の推定が動かない）"""
 
 
 class Tagger:
     def __init__(self, root: Path):
         self.dir = root / "tagger" / MODEL
         self.lock = threading.Lock()
-        self.session = None
-        self.labels: list[tuple[str, int]] = []
+        self.proc = None    # 推定用のプロセスと、その通信路
+        self.conn = None
+        self.broken = False
         self.dl = {"running": False, "progress": 0.0, "error": None}
 
     # ── 判定モデルの用意 ──
@@ -60,7 +65,7 @@ class Tagger:
         return all((self.dir / f).exists() for f in FILES)
 
     def status(self) -> dict:
-        return {"builtin": ort_available(), "ready": self.ready, "model": MODEL, "size_mb": 380,
+        return {"builtin": ort_available() and not self.broken, "ready": self.ready, "model": MODEL, "size_mb": 380,
                 "downloading": self.dl["running"], "progress": round(self.dl["progress"], 3), "error": self.dl["error"]}
 
     def download(self) -> dict:
@@ -96,33 +101,103 @@ class Tagger:
             log.exception("判定モデルをダウンロードできませんでした")
             self.dl = {"running": False, "progress": 0.0, "error": f"ダウンロードできませんでした: {e}"}
 
-    def _load(self):
-        if self.session is not None:
-            return
-        import onnxruntime as ort
-        with (self.dir / "selected_tags.csv").open(encoding="utf-8") as f:
-            self.labels = [(r["name"], int(r["category"])) for r in csv.DictReader(f)]
-        self.session = ort.InferenceSession(str(self.dir / "model.onnx"), providers=["CPUExecutionProvider"])
-
     # ── 推定 ──
+    # モデルを読むと 700MB ほど使い、同じプロセスの中では手放しても減りきらない。
+    # 別のプロセスで動かし、IDLE 秒使わなければそのプロセスごと終わらせる。
+    def _start(self):
+        ctx = multiprocessing.get_context("spawn")
+        self.conn, child = ctx.Pipe()
+        self.proc = ctx.Process(target=_worker, args=(child, str(self.dir), IDLE), name="tagger", daemon=True)
+        self.proc.start()
+        child.close()   # こちら側にも残すと、相手が終わったことに気づけない
+
+    def _stop(self):
+        if self.conn:
+            self.conn.close()
+        if self.proc:
+            self.proc.join(3)
+            if self.proc.is_alive():
+                self.proc.terminate()
+                self.proc.join(3)
+        self.proc = self.conn = None
+
+    def close(self):
+        with self.lock:
+            self._stop()
+
+    def tag(self, data: bytes) -> dict:
+        with self.lock:
+            for last in (False, True):
+                if not (self.proc and self.proc.is_alive()):
+                    self._stop()
+                    self._start()
+                try:
+                    self.conn.send_bytes(data)
+                    if not self.conn.poll(180):
+                        self._stop()
+                        raise RuntimeError("タグの推定が終わりませんでした")
+                    kind, res = self.conn.recv()
+                    break
+                except (EOFError, OSError):   # ちょうど終わるところだった、または落ちた
+                    self._stop()
+                    if last:
+                        raise RuntimeError("タグの推定が途中で止まりました") from None
+            if kind == "unavailable":
+                self.broken = True
+                self._stop()
+                raise Unavailable(res)
+        if kind == "error":
+            raise RuntimeError(res)
+        return res
+
+
+def _worker(conn, folder: str, idle: float):
+    """推定用のプロセス。画像を受け取って結果を返し、しばらく頼まれなければ終わる"""
+    try:
+        model = _Model(Path(folder))
+    except ImportError as e:
+        model, fail = None, ("unavailable", str(e))
+    except Exception as e:  # noqa: BLE001
+        model, fail = None, ("error", f"判定モデルを読み込めませんでした: {e}")
+    try:
+        while conn.poll(idle):
+            data = conn.recv_bytes()
+            if model is None:
+                conn.send(fail)
+                return
+            try:
+                res = ("ok", model.tag(data))
+            except Exception as e:  # noqa: BLE001
+                res = ("error", str(e))
+            conn.send(res)
+    except (EOFError, OSError):   # ホストが終わった
+        pass
+
+
+class _Model:
+    def __init__(self, folder: Path):
+        import numpy  # noqa: F401
+        import onnxruntime as ort
+        with (folder / "selected_tags.csv").open(encoding="utf-8") as f:
+            self.labels = [(r["name"], int(r["category"])) for r in csv.DictReader(f)]
+        self.session = ort.InferenceSession(str(folder / "model.onnx"), providers=["CPUExecutionProvider"])
+
     def tag(self, data: bytes) -> dict:
         import numpy as np
-        with self.lock:
-            self._load()
-            inp = self.session.get_inputs()[0]
-            size = int(inp.shape[1])
-            with Image.open(io.BytesIO(data)) as im:
-                im = im.convert("RGBA")
-                bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
-                bg.alpha_composite(im)
-                im = bg.convert("RGB")
-                side = max(im.size)
-                sq = Image.new("RGB", (side, side), (255, 255, 255))
-                sq.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
-                sq = sq.resize((size, size), Image.BICUBIC)
-            arr = np.asarray(sq, dtype=np.float32)[:, :, ::-1]  # RGB → BGR
-            arr = np.ascontiguousarray(np.expand_dims(arr, 0))
-            probs = self.session.run(None, {inp.name: arr})[0][0]
+        inp = self.session.get_inputs()[0]
+        size = int(inp.shape[1])
+        with Image.open(io.BytesIO(data)) as im:
+            im = im.convert("RGBA")
+            bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+            bg.alpha_composite(im)
+            im = bg.convert("RGB")
+            side = max(im.size)
+            sq = Image.new("RGB", (side, side), (255, 255, 255))
+            sq.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+            sq = sq.resize((size, size), Image.BICUBIC)
+        arr = np.asarray(sq, dtype=np.float32)[:, :, ::-1]  # RGB → BGR
+        arr = np.ascontiguousarray(np.expand_dims(arr, 0))
+        probs = self.session.run(None, {inp.name: arr})[0][0]
         name = lambda n: n if n in KAOMOJI else n.replace("_", " ")  # noqa: E731
         rating, general, character = {}, [], []
         for (n, cat), p in zip(self.labels, probs):
