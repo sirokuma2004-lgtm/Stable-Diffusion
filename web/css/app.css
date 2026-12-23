@@ -101,11 +101,11 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .set { grid-area: set; background: var(--g1); padding: 0 8px 0 16px; display: flex; align-items: center; gap: 8px; min-height: 46px; border-top: 1px solid var(--g2); text-align: left; font-size: 13px; color: var(--ink2); }
 .set span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .set b { color: var(--ink); font-weight: 600; }
 
-/* 操作の列：タグ・生成・ギャラリー */
+/* 操作の列：ギャラリー・生成・タグ */
 .bot { grid-area: bot; background: var(--g1); display: grid; grid-template-columns: 56px 1fr 56px; gap: 14px; align-items: center; padding: 8px 16px calc(12px + var(--sab)); }
-.tg { width: 56px; height: 52px; border-radius: 12px; background: var(--g2); display: grid; justify-items: center; align-content: center; gap: 1px; font-size: 12px; font-weight: 600; line-height: 1.2; }
+.tg { width: 56px; height: 52px; justify-self: end; border-radius: 12px; background: var(--g2); display: grid; justify-items: center; align-content: center; gap: 1px; font-size: 12px; font-weight: 600; line-height: 1.2; }
 .tg svg.i { width: 20px; height: 20px; }
-.th { width: 52px; height: 52px; justify-self: end; border-radius: 12px; overflow: hidden; background: var(--g2); display: grid; place-items: center; }
+.th { width: 52px; height: 52px; border-radius: 12px; overflow: hidden; background: var(--g2); display: grid; place-items: center; }
 .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .go { position: relative; overflow: hidden; height: 56px; border-radius: 28px; background: var(--act); color: var(--on); display: grid; place-content: center; justify-items: center; line-height: 1.25; }
 .go::before { content: ""; position: absolute; inset: 0; width: var(--p, 0%); background: var(--act2); transition: width .3s; }

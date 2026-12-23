@@ -53,6 +53,9 @@
   if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
   fixLib();
   if (!Array.isArray(S.pending)) S.pending = [];
+  // 枚数は、アプリを開くたびに1枚から始める（前に選んだ枚数は持ち越さない）
+  S.gen.batch = 1;
+  S.pending.forEach(p => { if (p.body && !COUNTS.includes(p.body.batch_size)) p.body.batch_size = 1; });
   if (!Array.isArray(S.gal)) S.gal = [];
   if (!Array.isArray(S.recent)) S.recent = [];
   P.setHidden(S.lib.hidden);
@@ -1169,7 +1172,7 @@
     }).join('');
     return `<div class="field"><div class="lab">縦横比<span class="size-t">${w}×${h}${hrOn() ? ` → ${hrSize(w)}×${hrSize(h)}` : ''}</span></div><div class="aspects">${asp}</div></div>`;
   }
-  const countHtml = () => `<div class="field"><div class="lab">枚数</div><div class="seg">${COUNTS.map(n => `<button data-n="${n}" class="${S.gen.batch === n ? 'on' : ''}" aria-pressed="${S.gen.batch === n}">${n}</button>`).join('')}</div></div>`;
+  const countHtml = () => `<div class="field"><div class="lab">枚数</div><div class="seg">${COUNTS.map(n => `<button data-count="${n}" class="${S.gen.batch === n ? 'on' : ''}" aria-pressed="${S.gen.batch === n}">${n}</button>`).join('')}</div></div>`;
   function finishHtml() {
     const g = S.gen, sw = (k, on, label, sub) => `<button class="sw" data-tg="${k}" aria-pressed="${on}"><span>${esc(label)}<small>${esc(sub)}</small></span></button>`;
     return `<div class="field"><div class="lab">仕上げ</div><div>`
@@ -1481,8 +1484,8 @@
   document.addEventListener('click', e => {
     const a = e.target.closest('[data-asp]');
     if (a) { S.gen.aspect = a.dataset.asp; save('gen', S.gen); renderGen(); return; }
-    const n = e.target.closest('[data-n]');
-    if (n) { S.gen.batch = +n.dataset.n; save('gen', S.gen); renderGen(); return; }
+    const n = e.target.closest('button[data-count]');
+    if (n) { S.gen.batch = +n.dataset.count; save('gen', S.gen); renderGen(); return; }
     const tg = e.target.closest('[data-tg]');
     if (tg) { toggleGen(tg.dataset.tg); return; }
     if (e.target.closest('[data-undo]')) { $('#dlgPrompt').close(); undo(); return; }
@@ -1788,7 +1791,7 @@
       grid.style.setProperty('--c', galCols);
       grid.innerHTML = S.gal.length ? S.galDays.map(([d, n]) => {
         let h = `<h3 data-d="${esc(d)}">${dayName(d)}<small>${n} 枚</small></h3>`;
-        for (let i = 0; i < n; i += step) { const k = Math.min(step, n - i), rows = Math.ceil(k / galCols); h += `<div class="gal-grid" data-off="${off + i}" data-n="${k}" style="height:${(rows * cell + (rows - 1) * 3).toFixed(2)}px"></div>`; }
+        for (let i = 0; i < n; i += step) { const k = Math.min(step, n - i), rows = Math.ceil(k / galCols); h += `<div class="gal-grid" data-off="${off + i}" data-len="${k}" style="height:${(rows * cell + (rows - 1) * 3).toFixed(2)}px"></div>`; }
         off += n; return h;
       }).join('') : `<p class="empty">${galEmpty()}</p>`;
       if (galSeen) galSeen.disconnect();
@@ -1814,7 +1817,7 @@
   function drawGal() {
     $$('#galGrid .gal-grid').forEach(el => {
       if (!el.vis || (drag && drag.el === el)) return;
-      const off = +el.dataset.off, n = +el.dataset.n, l = Array.from({ length: n }, (_, i) => S.gal[off + i]);
+      const off = +el.dataset.off, n = +el.dataset.len, l = Array.from({ length: n }, (_, i) => S.gal[off + i]);
       const w = l.includes(undefined) && S.online ? ensureGal(off, off + n) : null;
       if (w) w.then(drawGal);
       const sig = l.map(r => (r ? r.id + (r.fav ? '*' : '') : '-')).join();
@@ -1926,7 +1929,7 @@
   function galIndexAt(x, y) {
     const w = $('#galWall').getBoundingClientRect(), px = Math.max(w.left + 1, Math.min(w.right - 1, x)), py = Math.max(w.top + 1, Math.min(w.bottom - 1, y));
     const g = document.elementsFromPoint(px, py).find(el => el.classList.contains('gal-grid') && el.dataset.off); if (!g) return -1;
-    const b = g.getBoundingClientRect(), n = +g.dataset.n, rows = Math.ceil(n / galCols);
+    const b = g.getBoundingClientRect(), n = +g.dataset.len, rows = Math.ceil(n / galCols);
     const c = Math.min(galCols - 1, Math.floor((px - b.left) / b.width * galCols)), l = Math.min(rows - 1, Math.floor((py - b.top) / b.height * rows));
     return +g.dataset.off + Math.min(n - 1, l * galCols + c);
   }
