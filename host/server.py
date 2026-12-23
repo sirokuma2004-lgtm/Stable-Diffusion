@@ -315,6 +315,10 @@ class History:
                 models[r["model"]] += 1
         return {"tags": tags.most_common(3000), "models": models.most_common(), "loras": loras.most_common()}
 
+    def lora_usage(self) -> dict:
+        """これまでの生成で、各 LoRA を使った絵の枚数"""
+        return dict(Counter(n for _, _, loras in self._rows() for n in loras))
+
     def usage(self) -> dict:
         """これまでの生成で、各タグを使った回数（ポジティブ・ネガティブとも）"""
         try:
@@ -1784,7 +1788,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.error(400, str(e))
         if path == "/api/usage" and method == "GET":
-            return self.send_json({"tags": app.history.usage()})
+            return self.send_json({"tags": app.history.usage(), "loras": app.history.lora_usage()})
         if path == "/api/history/delete" and method == "POST":
             ids = [str(x) for x in (self.read_json().get("ids") or [])][:1000]
             return self.send_json({"ok": True, "deleted": app.history.delete(ids)})

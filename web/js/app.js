@@ -42,7 +42,7 @@
     gal: load('gal', []), galTotal: load('galTotal', 0), galFav: false, galSel: null, galQ: [], galDays: [],
     dictV: '', view: 'gen',
     negOpen: load('negOpen', null), tip: load('tip', true),
-    pending: load('pending', []), usage: load('usage', {}),
+    pending: load('pending', []), usage: load('usage', {}), loraUse: load('loraUse', {}),
     style: load('style', null), ipa: null,
   };
   if (!S.pos) { S.pos = ['masterpiece', 'best quality', '1girl', 'solo'].map(t => ({ t, w: 1 })); S.neg = ['worst quality', 'low quality', 'bad anatomy', 'bad hands', 'watermark', 'text'].map(t => ({ t, w: 1 })); }
@@ -243,6 +243,7 @@
     try {
       const r = await Api.usage();
       const next = r.tags || {};
+      S.loraUse = r.loras || {}; save('loraUse', S.loraUse);
       if (JSON.stringify(next) === JSON.stringify(S.usage)) return;
       S.usage = next; save('usage', S.usage);
       if (S.view !== 'gallery') renderPalette();
@@ -1186,8 +1187,9 @@
     const e = catEntry(kind, name), label = kind === 'm' ? shortModel(name) : name;
     return `<div class="card ${o.on ? 'on' : ''} ${o.dim ? 'dim' : ''}"><button ${o.attr}="${esc(name)}" aria-pressed="${!!o.on}" title="${esc(label)}"><span class="im">${thumbImg(e, label)}</span><b>${esc(label)}</b><small>${esc(o.note || lineOf(kind, name) || '')}</small></button></div>`;
   };
-  // 使っているものを先頭に置く。並べ直すのは画面を開いたときだけ（選んだカードがその場で動かないように）
-  const cardTop = { m: '', l: new Set() };
+  // 使っているもの、よく使うものの順に置く。並べ直すのは画面を開いたときだけ（選んだカードがその場で動かないように）
+  const cardTop = { m: '', l: new Set(), use: {} };
+  function setLoraTop() { cardTop.l = new Set(activeLoras().keys()); cardTop.use = S.loraUse; }
   function modelCards() {
     const list = ((S.info && S.info.models) || []).slice(), cur = S.gen.model;
     if (cur && !list.includes(cur)) list.unshift(cur);
@@ -1195,7 +1197,7 @@
   }
   function loraCards() {
     if (!S.loras) return `<p class="note">${S.online ? '読み込み中…' : 'ホストPCに接続すると選べます。'}</p>`;
-    const on = activeLoras(), list = sortedLoras(''), top = list.filter(([l, fit]) => on.has(l.name) || fit).sort((a, b) => cardTop.l.has(b[0].name) - cardTop.l.has(a[0].name)).slice(0, Math.max(12, on.size));
+    const on = activeLoras(), list = sortedLoras(''), top = list.filter(([l, fit]) => on.has(l.name) || fit).filter(([l], i) => i < 12 || on.has(l.name));
     if (!list.length) return '<p class="note">LoRA が見つかりません。</p>';
     return top.map(([l]) => cardHtml('l', l.name, { on: on.has(l.name), attr: 'data-lora', note: on.has(l.name) ? '強さ ' + P.fmtW(on.get(l.name)) : '' })).join('')
       + (list.length > top.length ? `<div class="card all"><button data-act="lora">すべて見る（${list.length}）</button></div>` : '');
@@ -1206,7 +1208,7 @@
       + sizeHtml() + countHtml() + finishHtml();
   }
   async function openGen() {
-    fixModel(); cardTop.m = S.gen.model; cardTop.l = new Set(activeLoras().keys());
+    fixModel(); cardTop.m = S.gen.model; setLoraTop();
     if (!$('#dlgGen').open) $('#dlgGen').showModal();
     renderGen(); $$('#genMain [data-keep]').forEach(x => { x.scrollLeft = 0; }); loadCatalog();
     if (S.online && !S.loras) { try { S.loras = (await Api.loras()).items; } catch (e) { S.loras = null; toast(e.message); return; } renderGen(); }
@@ -2138,7 +2140,7 @@
     $('#modelItems').innerHTML = models.map(m => pickHtml('m', m, { on: m === S.gen.model, state: m === S.gen.model ? '使用中' : '', attr: 'data-model' })).join('');
   }
   async function openLora(refresh) {
-    if (!$('#dlgLora').open) $('#dlgLora').showModal();
+    if (!$('#dlgLora').open) { setLoraTop(); $('#dlgLora').showModal(); }
     if (!S.online) { $('#loraItems').innerHTML = '<p class="empty">ホストPCに接続すると LoRA の一覧を読み込めます。</p>'; return; }
     if (!S.loras || refresh) {
       $('#loraItems').innerHTML = '<p class="empty">読み込み中…</p>';
@@ -2147,12 +2149,12 @@
     renderLoraItems(); loadCatalog(refresh);
   }
   const activeLoras = () => new Map(S.pos.filter(P.isLora).map(i => [P.loraName(i.t), i.w == null ? 1 : i.w]));
-  // [LoRA, 今のモデルに合うか] を、合うものから並べる
+  // [LoRA, 今のモデルに合うか] を、使用中 → モデルに合うもの → 使った枚数の多い順 → 名前順に並べる
   function sortedLoras(q) {
     const fam = modelFamily(S.gen.model);
     const fits = l => { const b = catEntry('l', l.name).base; return !b || baseFits(b, fam); };
     return S.loras.filter(l => !q || l.name.toLowerCase().includes(q) || (l.alias || '').toLowerCase().includes(q) || lineOf('l', l.name).toLowerCase().includes(q))
-      .map(l => [l, fits(l)]).sort((a, b) => b[1] - a[1]);
+      .map(l => [l, fits(l)]).sort(([a, fa], [b, fb]) => cardTop.l.has(b.name) - cardTop.l.has(a.name) || fb - fa || (cardTop.use[b.name] || 0) - (cardTop.use[a.name] || 0));
   }
   // プロンプトから1つ外す。LoRA なら呼び出しワードも外し、その語を返す。
   // 残すのは、ほかの LoRA も同じ語で呼び出すときと、ふつうのタグと同じ語を自分で入れてあったとき（by は LoRA と一緒に入れた印）
