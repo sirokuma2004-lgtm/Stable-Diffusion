@@ -213,6 +213,8 @@ textarea.input { resize: vertical; font-size: 15px; line-height: 1.5; }
 .asp i { border: 2px solid currentColor; border-radius: 3px; } .asp.on { background: var(--ink); color: var(--g0); font-weight: 700; }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--g2); border-radius: 12px; padding: 3px; }
 .seg button { height: 40px; border-radius: 9px; font-weight: 600; font-variant-numeric: tabular-nums; } .seg .on { background: var(--ink); color: var(--g0); }
+.seg.kd { grid-auto-columns: auto; } .seg.kd button { font-size: 13px; padding: 0 4px; white-space: nowrap; } .seg small { margin-left: 5px; font-size: 12px; font-weight: 400; opacity: .75; }
+#loraTabs { position: sticky; top: 0; z-index: 2; }
 .cards { display: flex; gap: 10px; overflow-x: auto; margin: 0 -20px; padding: 3px 20px 2px; scrollbar-width: none; }
 .cards.wrap { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 10px; margin: 0; padding: 0; overflow: visible; }
 .cards.wrap .empty { grid-column: 1 / -1; margin: 4px 0; }

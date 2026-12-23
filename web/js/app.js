@@ -34,7 +34,8 @@
     pos: load('pos', null), neg: load('neg', null),
     opt: Object.assign({ sort: true, underscore: false, brk: false, artist: 'raw' }, load('opt', {})),
     gen: Object.assign({}, GEN_DEFAULT, load('gen', {})),
-    lib: Object.assign({ updated: 0, mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], favs: [] }, load('lib', {})),
+    loraTab: '', kindTab: load('kindTab', 'c'),
+    lib: Object.assign({ kinds: {}, updated: 0, mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], favs: [] }, load('lib', {})),
     prefs: Object.assign({ adult: true, blur: false, en: false }, load('prefs', {})),
     edit: false, series: null, view: 'tags', cat: load('cat', 'quality'), q: '', dictShown: {},
     info: null, loras: null, online: false, lastSeed: load('lastSeed', null),
@@ -734,7 +735,7 @@
     try {
       const remote = await Api.library();
       if (remote && remote.updated > S.lib.updated) {
-        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], notes: {}, favs: [] }, remote);
+        S.lib = Object.assign({ mytags: {}, presets: [], cats: [], hidden: [], models: {}, negsets: [], notes: {}, kinds: {}, favs: [] }, remote);
         if (!Array.isArray(S.lib.hidden)) S.lib.hidden = [];
         fixLib(); renderNegsets();
         P.setHidden(S.lib.hidden); P.setArtists(S.lib.artists);
@@ -1195,16 +1196,26 @@
     if (cur && !list.includes(cur)) list.unshift(cur);
     return list.sort((a, b) => (b === cardTop.m) - (a === cardTop.m)).map(m => cardHtml('m', m, { on: m === cur, attr: 'data-model' })).join('') || '<p class="note">ホストPCに接続すると選べます。</p>';
   }
-  function loraCards() {
-    if (!S.loras) return `<p class="note">${S.online ? '読み込み中…' : 'ホストPCに接続すると選べます。'}</p>`;
-    const on = activeLoras(), list = sortedLoras(''), top = list.filter(([l, fit]) => on.has(l.name) || fit).filter(([l], i) => i < 12 || on.has(l.name));
-    if (!list.length) return '<p class="note">LoRA が見つかりません。</p>';
-    return top.map(([l]) => cardHtml('l', l.name, { on: on.has(l.name), attr: 'data-lora', note: on.has(l.name) ? '強さ ' + P.fmtW(on.get(l.name)) : '' })).join('')
-      + (list.length > top.length ? `<div class="card all"><button data-act="lora">すべて見る（${list.length}）</button></div>` : '');
+  // 選んでいる種類の列。使用中 → よく使う順 → 名前順で、今のモデルに合うものを12個まで
+  function loraCards(k) {
+    const on = activeLoras(), list = sortedLoras('').filter(([l]) => loraKind(l.name) === k);
+    const top = list.filter(([l, fit]) => on.has(l.name) || fit).filter(([l], i) => i < 12 || on.has(l.name));
+    if (!top.length) return `<p class="note">${list.length ? '今のモデルに合うものがありません。' : 'まだありません。一覧の鉛筆から種類を変えられます。'}</p>`;
+    return top.map(([l]) => cardHtml('l', l.name, { on: on.has(l.name), attr: 'data-lora', note: on.has(l.name) ? '強さ ' + P.fmtW(on.get(l.name)) : lineOf('l', l.name).replace(/^(キャラ|画風)(：|$)/, '') })).join('')
+      + (list.length > top.length ? `<div class="card all"><button data-act="lora" data-kind="${k}">すべて見る（${list.length}）</button></div>` : '');
+  }
+  const onCount = k => Array.from(activeLoras().keys()).filter(n => loraKind(n) === k).length;
+  function loraFields() {
+    if (!S.loras) return `<div class="field"><div class="lab">LoRA</div><p class="note">${S.online ? '読み込み中…' : 'ホストPCに接続すると選べます。'}</p></div>`;
+    if (!S.loras.length) return '<div class="field"><div class="lab">LoRA</div><p class="note">LoRA が見つかりません。</p></div>';
+    const tabs = KINDS.filter(([k]) => k !== 'o' || S.loras.some(l => loraKind(l.name) === 'o')), cur = tabs.some(([k]) => k === S.kindTab) ? S.kindTab : 'c';
+    return `<div class="field"><div class="lab">LoRA<button class="txt" data-act="lora" data-kind="${cur}">一覧・検索</button></div>`
+      + `<div class="seg kd">${tabs.map(([k, n]) => `<button class="${cur === k ? 'on' : ''}" data-ktab="${k}" aria-pressed="${cur === k}">${n}${onCount(k) ? `<small>${onCount(k)}</small>` : ''}</button>`).join('')}</div>`
+      + `<div class="cards" data-keep="l${cur}">${loraCards(cur)}</div></div>`;
   }
   function genMainHtml() {
     return `<div class="field"><div class="lab">モデル<button class="txt" data-act="model">一覧</button></div><div class="cards" data-keep="m">${modelCards()}</div></div>`
-      + `<div class="field"><div class="lab">LoRA<button class="txt" data-act="lora">一覧・検索</button></div><div class="cards" data-keep="l">${loraCards()}</div></div>`
+      + loraFields()
       + (mobile() ? sizeHtml() + countHtml() : '') + finishHtml();
   }
   async function openGen() {
@@ -1500,7 +1511,7 @@
       const k = act.dataset.act;
       if (k === 'gen') openGen();
       else if (k === 'styleImg') pickImage(src => { $('#dlgRef').close(); useStyle(src); });
-      else if (k === 'lora') openLora(false);
+      else if (k === 'lora') { S.loraTab = act.dataset.kind || ''; $('#loraSearch').value = ''; openLora(false); }
       else if (k === 'model') openModel();
       else if (k === 'seedRandom') setGen('seed', -1);
       else if (k === 'seedLast') { if (S.lastSeed == null) toast('まだ生成していません'); else { setGen('seed', S.lastSeed); toast(`シード ${S.lastSeed} を使います`); } }
@@ -2129,6 +2140,17 @@
     const tags = (e.ttags || []).filter(t => !GENERIC.has(t) && t !== (e.trig || '').toLowerCase()).map(t => P.jaLabel(t)).filter(Boolean).slice(0, 3);
     return kind && tags.length ? `${kind}：${tags.join('・')}` : kind || tags.join('・');
   }
+  // LoRA の種類。自分で決めたもの → Civitai の分類 → 名前と学習タグ、の順に見て決める
+  const KINDS = [['c', 'キャラクター'], ['s', 'スタイル'], ['o', 'その他']];
+  function autoKind(name, e) {
+    const t = e.ctags || [];
+    if (t.includes('character')) return 'c';
+    if (t.some(x => /^(art )?styles?$/.test(x))) return 's';
+    if (wordsOf(t, LORA_KINDS).length || /detail|tweak|slider/i.test(name)) return 'o';
+    if (/style|画風/i.test(name)) return 's';
+    return (e.ttags || []).slice(0, 8).some(x => (P.lookup(x) || {}).cat === 'character') ? 'c' : 'o';
+  }
+  const loraKind = name => (S.lib.kinds || {})[name] || autoKind(name, catEntry('l', name));
   const lineOf = (kind, name) => S.lib.notes[noteKey(kind, name)] || (kind === 'm' ? autoModelLine(name, catEntry('m', name)) : autoLoraLine(name, catEntry('l', name)));
   function pickHtml(kind, name, { on, dim, state, attr }) {
     const e = catEntry(kind, name), label = kind === 'm' ? shortModel(name) : name;
@@ -2196,17 +2218,19 @@
   function renderLoraItems() {
     if (!$('#dlgLora').open || !S.loras || $('#loraItems .pk-in')) return;
     const q = $('#loraSearch').value.trim().toLowerCase();
-    const active = activeLoras(), list = sortedLoras(q);
+    const active = activeLoras(), all = sortedLoras(q), inK = k => (k ? all.filter(([l]) => loraKind(l.name) === k) : all), list = inK(S.loraTab);
+    $('#loraTabs').innerHTML = [['', 'すべて'], ['c', 'キャラ'], ['s', 'スタイル'], ['o', 'その他']].map(([k, n]) => `<button class="${S.loraTab === k ? 'on' : ''}" data-ltab="${k}" aria-pressed="${S.loraTab === k}">${n}<small>${inK(k).length}</small></button>`).join('');
     $('#loraItems').innerHTML = list.length
       ? list.map(([l, fit]) => pickHtml('l', l.name, {
         on: active.has(l.name), dim: !fit, attr: 'data-lora',
         state: active.has(l.name) ? `追加済み ${P.fmtW(active.get(l.name))}・押すと外す` : fit ? '' : '今のモデルに合わない可能性あり',
       })).join('')
-      : '<p class="empty">LoRA が見つかりません。</p>';
+      : `<p class="empty">${all.length ? `ここには見つかりません。<button class="link" data-ltab="">「すべて」にある ${all.length} 件を見る</button>` : 'LoRA が見つかりません。'}</p>`;
   }
   // 一言の書き換え（空にすると自動に戻る）
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-note]'); if (!b) return;
+    if (b.dataset.note.startsWith('l:')) { editLora(b.dataset.note.slice(2)); return; }
     const pk = b.closest('.pk'), cur = S.lib.notes[b.dataset.note] || b.dataset.auto || '';
     if (pk.querySelector('.pk-in')) return;
     const inp = document.createElement('input');
@@ -2214,6 +2238,23 @@
     inp.dataset.notein = b.dataset.note; inp.dataset.auto = b.dataset.auto || '';
     pk.append(inp); inp.focus(); inp.select();
   });
+  // LoRA の種類と一言を直す。自動の判定と同じなら、保存せず自動のままにする
+  function editLora(name) {
+    const e = catEntry('l', name), auto = autoKind(name, e), line = autoLoraLine(name, e), nk = noteKey('l', name); let k = loraKind(name);
+    const seg = () => KINDS.map(([id, n]) => `<button type="button" class="${k === id ? 'on' : ''}" data-ek="${id}" aria-pressed="${k === id}">${n}</button>`).join('');
+    openPick(name, `<div class="field"><div class="lab">種類</div><div class="seg" id="ekSeg">${seg()}</div></div>`
+      + `<div class="field"><label for="ekNote">説明</label><input class="input" id="ekNote" maxlength="40" placeholder="空にすると自動の説明に戻る" value="${esc(S.lib.notes[nk] || line)}"></div><button class="btn primary" type="button" data-eksave>保存</button>`, ev => {
+      const b = ev.target.closest('[data-ek]');
+      if (b) { k = b.dataset.ek; $('#ekSeg').innerHTML = seg(); return false; }
+      if (!ev.target.closest('[data-eksave]')) return false;
+      const v = $('#ekNote').value.trim(), was = loraKind(name); S.lib.kinds = Object.assign({}, S.lib.kinds);
+      if (!v || v === line) delete S.lib.notes[nk]; else S.lib.notes[nk] = v;
+      if (k === auto) delete S.lib.kinds[name]; else S.lib.kinds[name] = k;
+      libChanged(); renderGen(); renderLoraItems();
+      if (k !== was) toast(`「${KINDS.find(x => x[0] === k)[1]}」に移しました`);
+      return true;
+    });
+  }
   function saveNote(inp) {
     if (inp.dataset.done) return;
     inp.dataset.done = '1';
@@ -2802,6 +2843,11 @@
   // LoRA
   $('#loraRefresh').addEventListener('click', () => openLora(true));
   $('#loraSearch').addEventListener('input', renderLoraItems);
+  $('#dlgLora').addEventListener('click', e => { const b = e.target.closest('[data-ltab]'); if (b) { S.loraTab = b.dataset.ltab; renderLoraItems(); $('#dlgLora .dlg-b').scrollTop = 0; } });
+  $('#genMain').addEventListener('click', e => {
+    const t = e.target.closest('[data-ktab]'); if (!t) return;
+    S.kindTab = t.dataset.ktab; save('kindTab', S.kindTab); setLoraTop(); renderGen(); $('#genMain [data-keep^="l"]').scrollLeft = 0;
+  });
   $('#loraItems').addEventListener('click', e => {
     const b = e.target.closest('[data-lora]'); if (!b) return;
     toggleLora(b.dataset.lora);
