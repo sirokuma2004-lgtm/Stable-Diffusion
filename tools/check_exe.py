@@ -6,6 +6,7 @@
 """
 import base64
 import ctypes
+import ctypes.wintypes
 import io
 import json
 import os
@@ -17,7 +18,7 @@ import urllib.request
 from pathlib import Path
 
 import psutil
-from PIL import Image
+from PIL import Image, ImageGrab
 
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,6 +58,16 @@ def window():
     f = ctypes.windll.user32.FindWindowW
     f.restype = ctypes.c_void_p
     return f(None, "Prompt Atelier")
+
+
+def drawn():
+    """操作画面の写真。まだ中身が描かれていない（ほぼ1色の）あいだは None"""
+    h, r = ctypes.c_void_p(window()), ctypes.wintypes.RECT()
+    ctypes.windll.user32.SetForegroundWindow(h)
+    ctypes.windll.user32.GetWindowRect(h, ctypes.byref(r))
+    im = ImageGrab.grab((max(r.left, 0) + 10, max(r.top, 0) + 40, r.right - 10, r.bottom - 10), all_screens=True).convert("RGB")
+    im.save("window.png")
+    return len(set(im.resize((200, 125)).getdata())) > 60 and im
 
 
 def main():
@@ -99,7 +110,9 @@ def main():
 
         win = psutil.Process(subprocess.Popen([exe], env=env).pid)
         until(window, 60, "もう一度起動しても操作画面が開かない")
-        time.sleep(4)
+        until(drawn, 60, "操作画面の中身が出ない")
+        time.sleep(3)
+        drawn()
         ps = tree(win)
         print(f"ok   もう一度起動すると操作画面が開く（窓の側 {mb(ps)} MB、プロセス {len(ps)}）")
         ctypes.windll.user32.PostMessageW(ctypes.c_void_p(window()), 0x10, 0, 0)

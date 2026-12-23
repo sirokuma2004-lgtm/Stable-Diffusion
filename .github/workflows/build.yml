@@ -73,6 +73,11 @@ jobs:
           pip install psutil==6.1.0
           python tools/check_exe.py dist/PromptAtelier.exe
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-window
+          path: window.png
+      - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: dist/PromptAtelier.exe
@@ -85,6 +90,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: out
+          pattern: "{windows,android}"
           merge-multiple: true
       - name: Move tag "latest"
         if: github.ref_type == 'branch'
