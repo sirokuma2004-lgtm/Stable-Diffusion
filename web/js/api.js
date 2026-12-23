@@ -87,7 +87,6 @@
   window.Api = {
     isAndroid, servedByHost, configured, setConn, normalizeBase, ApiError, imageUrl, catalogImageUrl, danImageUrl,
     get conn() { return Object.assign({}, conn); },
-    ping: () => req('/api/ping', { timeout: 6000 }),
     info: () => req('/api/info', { timeout: 20000 }),
     catalog: () => req('/api/catalog', { timeout: 30000 }),
     usage: () => req('/api/usage', { timeout: 20000 }),
@@ -98,8 +97,8 @@
     ipaInstall: id => req('/api/ipa/install', { method: 'POST', body: { id } }),
     loras: refresh => req('/api/loras' + (refresh ? '?refresh=1' : ''), { timeout: 30000 }),
     generate: params => req('/api/generate', { method: 'POST', body: params }),
-    job: id => req('/api/jobs/' + encodeURIComponent(id), { timeout: 10000 }),
-    jobs: () => req('/api/jobs', { timeout: 10000 }),
+    // pv：手元にある途中経過の絵の印。同じ絵なら、ホストは中身を省く
+    jobs: pv => req('/api/jobs' + (pv ? '?pv=' + pv : ''), { timeout: 10000 }),
     cancelJob: id => req('/api/jobs/' + encodeURIComponent(id), { method: 'DELETE' }),
     interrupt: all => req('/api/interrupt', { method: 'POST', body: { all: !!all } }),
     // f：絞り込み。{ fav, q: [['tag', 語], ['model', 名前], ['lora', 名前]] }

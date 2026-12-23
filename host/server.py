@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 import base64
+import gzip
+import hashlib
+import io
 import ipaddress
 import json
 import logging
@@ -465,6 +468,7 @@ class Jobs:
         self.order: list[str] = []
         self.lock = threading.Lock()
         self._progress_cache = (0.0, None)
+        self._preview_cache: tuple[str, str] = ("", "")
         threading.Thread(target=self._worker, daemon=True).start()
 
     def submit(self, params: dict) -> str:
@@ -525,6 +529,25 @@ class Jobs:
                 it.update(self._progress(sub))
         return items
 
+    def _preview(self, b64: str) -> tuple[str, str]:
+        """途中経過の絵の印と中身。Forge の設定によっては原寸の PNG で来るので、大きいものは縮めて JPEG にする"""
+        pid = hashlib.md5(b64.encode()).hexdigest()[:12]
+        if pid == self._preview_cache[0]:
+            return self._preview_cache
+        url = "data:image/png;base64," + b64
+        if Image is not None and len(b64) > 60_000:
+            try:
+                with Image.open(io.BytesIO(base64.b64decode(b64))) as im:
+                    im = im.convert("RGB")
+                    im.thumbnail((640, 640))
+                    buf = io.BytesIO()
+                    im.save(buf, "JPEG", quality=75)
+                url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+            except Exception:  # noqa: BLE001
+                log.warning("途中経過の絵を縮められませんでした")
+        self._preview_cache = (pid, url)
+        return self._preview_cache
+
     def _progress(self, sub=None) -> dict:
         t, v = self._progress_cache
         if v is None or time.time() - t >= 0.6:
@@ -535,7 +558,7 @@ class Jobs:
             st = p.get("state") or {}
             v = {"progress": p.get("progress") or 0, "eta": p.get("eta_relative") or 0, "_st": st}
             if p.get("current_image"):
-                v["preview"] = "data:image/png;base64," + p["current_image"]
+                v["preview_id"], v["preview"] = self._preview(p["current_image"])
             self._progress_cache = (time.time(), v)
         v = dict(v)
         st = v.pop("_st", {})
@@ -857,7 +880,6 @@ class Ipa:
         return self.status()
 
     def _download(self, todo: list):
-        import hashlib
         total = sum(t[2] for t in todo) or 1
         base = 0
         try:
@@ -891,7 +913,6 @@ class Ipa:
     # ── 生成 ──
     def save_ref(self, data_url: str) -> str:
         """参照画像を保存して、出力フォルダからの相対パスを返す（同じ画像は同じ名前）"""
-        import hashlib
         raw = base64.b64decode(data_url.split(",", 1)[-1])
         if len(raw) > 40_000_000:
             raise ValueError("参照画像が大きすぎます")
@@ -899,7 +920,6 @@ class Ipa:
         d = self.cfg.output_dir / "refs"
         d.mkdir(parents=True, exist_ok=True)
         if Image is not None:
-            import io
             out = d / (name + ".jpg")
             if not out.exists():
                 with Image.open(io.BytesIO(raw)) as im:
@@ -947,7 +967,6 @@ class Dicts:
 
     @staticmethod
     def _hash(b: bytes) -> str:
-        import hashlib
         return hashlib.sha1(b).hexdigest()[:12]
 
     def _meta(self) -> dict:
@@ -983,13 +1002,7 @@ class Dicts:
         raw = p.read_bytes()
         v = self._hash(raw)
         body = json.dumps({"v": v, "same": True}).encode() if have == v else b'{"v":"' + v.encode() + b'","data":' + raw + b"}"
-        h.send_response(200)
-        h.cors()
-        h.send_header("Content-Type", "application/json")
-        h.send_header("Content-Length", str(len(body)))
-        h.send_header("Cache-Control", "no-cache")
-        h.end_headers()
-        h.wfile.write(body)
+        h.send_body(body, "application/json; charset=utf-8", "no-cache")
 
     def update(self) -> dict:
         """GitHub の最新リリースから辞書を取り込む"""
@@ -1299,7 +1312,6 @@ class Danbooru:
 # ─────────────────────────── モデル・LoRA の作例と特徴 ───────────────────────────
 
 def file_sha256(path: Path) -> str:
-    import hashlib
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -1497,7 +1509,6 @@ class Catalog:
             data = r.read(8_000_000)
         name = h.lower()[:16] + ".jpg"
         if Image is not None:
-            import io
             with Image.open(io.BytesIO(data)) as im:
                 im = im.convert("RGB")
                 im.thumbnail((240, 240))
@@ -1598,27 +1609,31 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def send_json(self, obj, status=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_body(json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", "no-store", status)
+
+    def send_body(self, data: bytes, ctype: str, cache: str, status=200):
+        """応答を返す。文字のデータは、ほかの端末へ送るときだけ圧縮する（同じPCの中では手間のほうが大きい）"""
+        text = not ctype.startswith("image/")
+        zipped = text and len(data) > 1024 and not self.is_local and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if zipped:
+            data = gzip.compress(data, 5)
         self.send_response(status)
         self.cors()
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache)
+        if text:
+            self.send_header("Vary", "Accept-Encoding")
+        if zipped:
+            self.send_header("Content-Encoding", "gzip")
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(data)
 
     def error(self, status, msg, kind="http"):
         self.send_json({"error": msg, "kind": kind}, status)
 
     def send_file(self, path: Path, cache="no-cache"):
-        data = path.read_bytes()
-        self.send_response(200)
-        self.cors()
-        self.send_header("Content-Type", MIME.get(path.suffix.lower(), "application/octet-stream"))
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", cache)
-        self.end_headers()
-        self.wfile.write(data)
+        self.send_body(path.read_bytes(), MIME.get(path.suffix.lower(), "application/octet-stream"), cache)
 
     @staticmethod
     def gallery_q(q: dict) -> list:
@@ -1739,7 +1754,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.error(400, str(e))
         if path == "/api/jobs" and method == "GET":
-            return self.send_json({"items": app.jobs.list()})
+            items = app.jobs.list()
+            for j in items:  # 端末がもう持っている途中経過の絵は送り直さない
+                if j.get("preview") and j.get("preview_id") == (q.get("pv") or [""])[0]:
+                    del j["preview"]
+            return self.send_json({"items": items})
         if path.startswith("/api/jobs/") and method == "GET":
             j = app.jobs.get(path.rsplit("/", 1)[-1])
             return self.send_json(j) if j else self.error(404, "ジョブが見つかりません")

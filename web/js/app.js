@@ -1205,7 +1205,7 @@
   function genMainHtml() {
     return `<div class="field"><div class="lab">モデル<button class="txt" data-act="model">一覧</button></div><div class="cards" data-keep="m">${modelCards()}</div></div>`
       + `<div class="field"><div class="lab">LoRA<button class="txt" data-act="lora">一覧・検索</button></div><div class="cards" data-keep="l">${loraCards()}</div></div>`
-      + sizeHtml() + countHtml() + finishHtml();
+      + (mobile() ? sizeHtml() + countHtml() : '') + finishHtml();
   }
   async function openGen() {
     fixModel(); cardTop.m = S.gen.model; setLoraTop();
@@ -1608,11 +1608,20 @@
     $$('[data-progtext]').forEach(el => { el.textContent = capText; });
     $('#cap').hidden = !capText && $('#cap [data-queue]').hidden && $('#cap [data-stop]').hidden;
   }
+  // 途中経過の絵は、変わったときだけ届く。省かれていたら手元のものを使う
+  let livePv = { id: '', url: '' };
+  function withPreview(list) {
+    list.forEach(j => {
+      if (!j.preview_id) return;
+      if (j.preview) livePv = { id: j.preview_id, url: j.preview }; else if (j.preview_id === livePv.id) j.preview = livePv.url;
+    });
+    return list;
+  }
   function poll() {
     clearTimeout(pollTimer);
     const tick = async () => {
       let list;
-      try { list = (await Api.jobs()).items; } catch (e) {
+      try { list = withPreview((await Api.jobs(livePv.id)).items); } catch (e) {
         if (S.jobs.length) setProg(null, '', '再接続しています…（生成は続いています）');
         pollTimer = setTimeout(tick, 3000); return;
       }
@@ -2259,12 +2268,12 @@
   function pickImage(fn) { imPicked = fn; const f = $('#imFile'); f.value = ''; f.click(); }
   async function inspectImage(src) {
     IM.src = src; IM.busy = S.online; IM.civ = null;
-    $('#imPrev').src = src.file ? Api.imageUrl(src.file, false) : src.image; $('#imPrev').hidden = false;
-    $('#imNote').textContent = src.name || (src.file ? 'ギャラリーの絵' : '');
+    $('#imPrev').src = src.image; $('#imPrev').hidden = false;
+    $('#imNote').textContent = src.name || '';
     renderImage();
     if (!S.online) return;
     try {
-      const r = await Api.inspect(src.file ? { file: src.file } : { image: src.image });
+      const r = await Api.inspect({ image: src.image });
       IM.meta = r.meta; IM.tags = r.tags; IM.tagger = r.tagger; IM.tagsError = r.tags_error || '';
       IM.sel = new Set();
       if (IM.tags) {
@@ -2522,7 +2531,7 @@
     $('#sBase').value = c.base; $('#sKey').value = c.key; $('#sTestMsg').textContent = '';
     const local = S.info && S.info.host_local;
     $('#setRemote').hidden = !!local; $('#setHost').hidden = !local;
-    $('#pAdult').checked = S.prefs.adult; $('#pBlur').checked = S.prefs.blur; $('#pEn').checked = S.prefs.en;
+    $('#pAdult').checked = S.prefs.adult; $('#pBlur').checked = S.prefs.blur;
     renderCustomCats(); renderHiddenTags(); renderDictInfo(); $('#dictMsg').textContent = '';
     if (!$('#dlgSettings').open) $('#dlgSettings').showModal();
     if (local) {
@@ -2568,13 +2577,6 @@
     if (e.target.closest('[data-tipend]')) { S.tip = false; save('tip', false); renderHint(); }
   });
   $('#btnList').addEventListener('click', () => $('#dlgList').showModal());
-  $('#miDan').addEventListener('click', () => {
-    $('#dlgList').close(); if (mobile()) setView('tags');
-    if (!S.online) { toast('ホストPCに接続すると使えます'); return; }
-    if (S.q.trim()) { searchDanbooru(S.q.trim()); return; }
-    $('#search').focus(); toast('名前を入れると、結果の下に「Danbooru で探す」が出ます', 4000);
-  });
-  $('#miStyle').addEventListener('click', () => { $('#dlgList').close(); if (mobile()) setView('tags'); $('#cats [data-cat="style"]').click(); });
   $('#btnPrompt').addEventListener('click', () => $('#dlgPrompt').showModal());
   $('#miPresets').addEventListener('click', () => { $('#dlgPrompt').close(); $('#dlgPresets').showModal(); renderPresets(); });
   $('#miNeg').addEventListener('click', () => { $('#dlgPrompt').close(); $('#dlgNeg').showModal(); renderNegsets(); });
@@ -2868,7 +2870,6 @@
   $('#vFav').addEventListener('click', () => toggleFav(vList[vIdx]));
   $('#vI2i').addEventListener('click', () => startI2i(vList[vIdx]));
   $('#vStyle').addEventListener('click', () => { const r = vList[vIdx]; $('#dlgView').close(); useStyle({ file: r.file }); });
-  $('#vInspect').addEventListener('click', () => { const r = vList[vIdx]; $('#dlgView').close(); openImage({ file: r.file }); });
   $('#galFav').addEventListener('click', () => { S.galFav = !S.galFav; S.galSel = null; renderGalleryBar(); loadGallery(); });
   $('#galSel').addEventListener('click', () => setGalSel(true));
   $('#galSelCancel').addEventListener('click', () => setGalSel(false));
@@ -2922,7 +2923,6 @@
   });
   $('#pAdult').addEventListener('change', e => setPref('adult', e.target.checked));
   $('#pBlur').addEventListener('change', e => setPref('blur', e.target.checked));
-  $('#pEn').addEventListener('change', e => setPref('en', e.target.checked));
   $('#catAddForm').addEventListener('submit', e => {
     e.preventDefault();
     const name = $('#catAddName').value.trim(); if (!name) return;
@@ -2966,7 +2966,7 @@
     if (S.view !== 'gen') { setView('gen'); return true; }
     return false;
   };
-  matchMedia('(max-width: 899px)').addEventListener('change', () => { if (S.view === 'tags') setView('gen'); renderChips(); });
+  matchMedia('(max-width: 899px)').addEventListener('change', () => { if (S.view === 'tags') setView('gen'); renderChips(); renderGen(); });
 
   // ── 起動 ──
   if (S.cat !== 'fav' && !catOf(S.cat)) S.cat = 'quality';
