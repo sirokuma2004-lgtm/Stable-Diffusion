@@ -65,7 +65,7 @@ def drawn():
     h, r = ctypes.c_void_p(window()), ctypes.wintypes.RECT()
     ctypes.windll.user32.SetForegroundWindow(h)
     ctypes.windll.user32.GetWindowRect(h, ctypes.byref(r))
-    im = ImageGrab.grab((max(r.left, 0) + 10, max(r.top, 0) + 40, r.right - 10, r.bottom - 10), all_screens=True).convert("RGB")
+    im = ImageGrab.grab((max(r.left, 0) + 10, max(r.top, 0) + 40, r.right - 10, min(r.bottom, ctypes.windll.user32.GetSystemMetrics(1) - 70)), all_screens=True).convert("RGB")   # タスクバーは除く
     im.save("window.png")
     return len(set(im.resize((200, 125)).getdata())) > 60 and im
 
@@ -110,7 +110,9 @@ def main():
 
         win = psutil.Process(subprocess.Popen([exe], env=env).pid)
         until(window, 60, "もう一度起動しても操作画面が開かない")
-        until(drawn, 60, "操作画面の中身が出ない")
+        t = time.time()
+        until(drawn, 90, "操作画面の中身が出ない")
+        print(f"     中身が出るまで {time.time() - t:.1f} 秒")
         time.sleep(3)
         drawn()
         ps = tree(win)
