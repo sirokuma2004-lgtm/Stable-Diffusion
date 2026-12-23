@@ -5,7 +5,8 @@
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const mobile = () => matchMedia('(max-width: 899px)').matches;
+  // スマホの配置にする幅。タブレットは縦でも横でも、絵・選んだタグ・一覧を一度に出す（app.css の @media とそろえる）
+  const NARROW = '(max-width: 599px), (max-width: 899px) and (max-height: 539px)', mobile = () => matchMedia(NARROW).matches;
   const ic = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const hasJa = s => /[぀-ヿ㐀-鿿]/.test(s);
 
@@ -204,12 +205,12 @@
   // gen：絵が中心の画面 ／ tags：タグを選ぶ画面（横に広い画面では gen と同じ） ／ gallery
   function setView(v) {
     if (v === 'tags' && !mobile()) v = 'gen';
-    S.view = v;
+    growWords(false, true); S.view = v;
     $('#app').dataset.view = v;
     const open = v === 'tags', b = $('#btnTags');
     b.dataset.go = open ? 'gen' : 'tags';
     b.innerHTML = open ? ic('down') + '<span>閉じる</span>' : ic('tag') + '<span>タグ</span>';
-    if (open) $('#roll').scrollLeft = 0;
+    if (open) { $('#roll').scrollLeft = 0; if (GW.want) growWords(true, true); }
     if (v === 'gallery') { renderGallery(); loadGallery(); }
   }
 
@@ -562,6 +563,125 @@
     $$('[data-unknown]').forEach(b => { b.hidden = !un; b.textContent = `未登録 ${un}`; });
     $('#composer').classList.toggle('wmode', !!S.wmode);
     $('.wdone').hidden = !S.wmode;
+    gwFit();
+  }
+  // ── 選んだタグの欄の伸び縮み ──
+  // 隠れているタグがあるとき、押すか、下へなぞると広がる。タグの画面では一覧を、横に広い画面では設定を押し下げる。
+  // 縦の生成の画面は、はじめから欄を広くとってあるので動かさない
+  // タグの画面では好きな高さで止められ、閉じるまでその高さを保つ（want：広げておきたいか、user：止めた高さ。0 なら中身に合わせる）。
+  // v が今の大きさ、a が元の大きさ、b がいちばん広げた大きさ。横に広い画面では、設定を押し下げた量で数える
+  const GW = { open: false, want: load('grow', {}).want || false, user: load('grow', {}).user || 0, drag: false, v: 0, a: 0, b: 0, vel: 0, raf: 0, g: null };
+  const wordsClipped = () => { const w = $('#words'); return (S.view === 'tags' || !mobile()) && w.scrollHeight > w.clientHeight + 4; };
+  function gwMeasure() {
+    const app = $('#app'), had = app.classList.contains('grown'), keep = ['#words', '#palette', '#cats'].map(s => [$(s), $(s).scrollTop]), pt = app.style.getPropertyValue('--pt');
+    app.classList.remove('grown');
+    if (mobile()) {
+      GW.a = $('#composer').offsetHeight;
+      app.classList.add('grown', 'measure'); app.style.setProperty('--pt', 1);
+      GW.b = Math.min($('#composer').offsetHeight, Math.round(innerHeight / 2 - $('#composer').getBoundingClientRect().top));   // 画面の半分まで
+      app.classList.remove('measure'); if (pt) app.style.setProperty('--pt', pt); else app.style.removeProperty('--pt');
+    } else { GW.a = 0; GW.b = wordsClipped() ? $('#genDock').offsetHeight : 0; }
+    app.classList.toggle('grown', had); keep.forEach(([el, y]) => { el.scrollTop = y; });
+  }
+  const gwKeep = () => { if (mobile()) save('grow', { want: GW.want, user: GW.user }); };
+  const gwTo = () => (!GW.open ? GW.a : mobile() && GW.user ? Math.min(GW.b, Math.max(GW.user, GW.a + 70)) : GW.b);
+  function gwSet(v) {
+    const app = $('#app'), rest = !GW.open && !GW.drag && v <= GW.a + .5, was = app.classList.contains('grown');
+    GW.v = v;
+    if (rest) ['--ph', '--pp', '--pt'].forEach(k => app.style.removeProperty(k));
+    else {
+      app.style.setProperty('--ph', v + 'px'); app.style.setProperty('--pp', Math.max(0, GW.b - v) + 'px');
+      app.style.setProperty('--pt', GW.b > GW.a ? Math.min(1, Math.max(0, (v - GW.a) / Math.min(120, GW.b - GW.a))) : 1);
+    }
+    if (was === rest) app.classList.toggle('grown', !rest);
+  }
+  // ばねのように、今の速さを引き継いで落ち着かせる
+  function gwRun() {
+    cancelAnimationFrame(GW.raf);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { GW.vel = 0; gwSet(gwTo()); return; }
+    let last = 0;
+    const step = now => {
+      const dt = last ? Math.min(.032, (now - last) / 1000) : .016, to = gwTo(); last = now;
+      GW.vel += (-560 * (GW.v - to) - 47 * GW.vel) * dt;
+      const v = GW.v + GW.vel * dt;
+      if (Math.abs(v - to) < 1 && Math.abs(GW.vel) < 30) { GW.vel = 0; gwSet(to); return; }
+      gwSet(Math.min(Math.max(v, Math.min(GW.a, to)), Math.max(GW.b, to))); GW.raf = requestAnimationFrame(step);
+    };
+    GW.raf = requestAnimationFrame(step);
+  }
+  function gwBegin() {
+    if (!$('#app').classList.contains('grown')) { gwMeasure(); GW.v = GW.a; GW.vel = 0; }
+    return GW.b > GW.a + 4;
+  }
+  function growWords(on, now) {
+    if (on ? GW.open || !wordsClipped() || !gwBegin() : !GW.open && !$('#app').classList.contains('grown')) return;
+    GW.open = on; GW.drag = false;
+    if (now) { cancelAnimationFrame(GW.raf); GW.vel = 0; gwSet(gwTo()); } else gwRun();
+  }
+  // 自分で広げた・たたんだとき。次にタグの画面を開いたときも同じにする
+  function gwAsk(on) { GW.want = on; if (!on) GW.user = 0; gwKeep(); growWords(on); }
+  // タグが増えた・減ったときは、中身に合わせて大きさを直す。広げておきたいのに入りきっていたときは、あふれた時点で広げる
+  function gwFit() {
+    if (GW.drag) return;
+    if (!GW.open) { if (GW.want && S.view === 'tags' && !searching()) growWords(true); return; }
+    gwMeasure(); if (mobile() && GW.b <= GW.a + 4) GW.open = false;
+    gwRun();
+  }
+  // 入力中はキーボードで狭くなるので、欄を小さくしておく
+  const searching = () => mobile() && document.activeElement === $('#search');
+  function gwStart(e) {
+    const t = e.touches[0], z = e.target.closest('#words') ? 'words' : 'head';
+    GW.g = e.touches.length === 1 ? { z, x: t.clientX, y: t.clientY, on: null } : null;
+  }
+  function gwMove(e) {
+    const g = GW.g; if (!g || g.on === false || !e.cancelable) return;
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y, w = $('#words');
+    if (g.on === null) {
+      if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      g.on = false;
+      if (Math.abs(dx) > Math.abs(dy)) return;
+      const wider = dy > 0;
+      if (!GW.open) {
+        if (!wordsClipped()) return;
+        // 続きを見ようとして上へなぞったときも広げる
+        if (!wider) { e.preventDefault(); gwAsk(true); return; }
+        if (!gwBegin()) return;
+      } else if (g.z === 'words' && (wider ? w.scrollTop > 0 || GW.v >= GW.b - 1 : w.scrollTop + w.clientHeight < w.scrollHeight - 1)) return;
+      cancelAnimationFrame(GW.raf); Object.assign(g, { on: true, v0: GW.v, y0: t.clientY, ly: t.clientY, lt: e.timeStamp }); GW.drag = true; GW.vel = 0;
+    }
+    e.preventDefault();
+    const v = g.v0 + t.clientY - g.y0, dt = (e.timeStamp - g.lt) / 1000;
+    if (dt > 0) { GW.vel = GW.vel * .4 + (t.clientY - g.ly) / dt * .6; g.ly = t.clientY; g.lt = e.timeStamp; }
+    gwSet(Math.min(GW.b, Math.max(GW.a, v)));
+  }
+  function gwEnd(e) {
+    const g = GW.g; GW.g = null; if (!g || !g.on) return;
+    if (e.timeStamp - g.lt > 90) GW.vel = 0;
+    GW.drag = false;
+    if (mobile()) {   // 離した高さで止める。ほとんど閉じていれば閉じ、ほとんど開いていれば中身に合わせる
+      const to = GW.v + GW.vel * .12;
+      GW.open = to > GW.a + 45; GW.user = GW.open && to < GW.b - 14 ? Math.round(Math.max(to, GW.a + 70)) : 0;
+      GW.want = GW.open; gwKeep();
+    } else {
+      const by = (GW.v - g.v0) / (GW.b - GW.a);
+      GW.open = Math.abs(GW.vel) > 220 ? GW.vel > 0 : Math.abs(by) > .15 ? by > 0 : GW.v > (GW.a + GW.b) / 2;
+    }
+    gwRun();
+  }
+  {
+    const touch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
+    const box = $('#composer');
+    box.addEventListener('touchstart', gwStart, { passive: true }); box.addEventListener('touchmove', gwMove, { passive: false });
+    box.addEventListener('touchend', gwEnd); box.addEventListener('touchcancel', gwEnd);
+    // 広げるための一押しでは、タグを外さない。マウスはホイールで足りるので、指とペンのときだけ
+    $('#words').addEventListener('click', e => {
+      if (GW.open || !touch(e) || S.wmode || e.target.closest('#negFold') || $('dialog[open]') || !wordsClipped()) return;
+      e.preventDefault(); e.stopPropagation(); gwAsk(true);
+    }, true);
+    $('#wordsShrink').addEventListener('click', () => gwAsk(false));
+    $('#search').addEventListener('focus', () => { if (mobile()) growWords(false); });
+    $('#search').addEventListener('blur', () => setTimeout(gwFit, 60));
+    window.addEventListener('resize', gwFit);
   }
   function renderOut() {
     const n = [['P', buildPos()], ['N', buildNeg()]].map(([k, s]) => {
@@ -656,6 +776,8 @@
       S[type].push({ t: en, w: prev ? prev.w : 1 });
     }
     renderPrompt();
+    const w = $('#words'), c = $$('#words .chip[data-t]').find(x => x.dataset.t === en && x.dataset.type === type);
+    if (c) { const r = c.getBoundingClientRect(), b = w.getBoundingClientRect(); if (r.top < b.top || r.bottom > b.bottom) w.scrollBy({ top: r.top - b.top - (b.height - r.height) / 2, behavior: 'smooth' }); }
   }
   function defaultType(en) {
     if (S.cat === 'fav' || S.q.trim()) { const i = P.lookup(en); return i && i.cat === 'negative' ? 'neg' : 'pos'; }
@@ -1533,7 +1655,7 @@
     if (stop) { Api.interrupt(false).then(() => { capText = '中断しています…'; syncCap(); }).catch(err => toast(err.message)); return; }
     const wd = e.target.closest('[data-wd]');
     if (wd) { const c = wd.closest('.chip[data-t]'); stepW(c.dataset.type, c.dataset.t, +wd.dataset.wd); return; }
-    if (e.target.closest('[data-wmode]')) { S.wmode = !S.wmode; $('#dlgPrompt').close(); renderChips(); return; }
+    if (e.target.closest('[data-wmode]')) { S.wmode = !S.wmode; $('#dlgPrompt').close(); renderChips(); if (S.wmode && !FINE) growWords(true); return; }
     const chip = e.target.closest('.chip[data-t]');
     if (chip && chip.classList.contains('wm')) { chipSkip = false; return; }  // 強さのモード中は押しても外さない
     if (chip) { if (chipSkip) chipSkip = false; else removeChip(chip.dataset.type, chip.dataset.t); return; }
@@ -2621,7 +2743,7 @@
   $('#btnPrompt').addEventListener('click', () => $('#dlgPrompt').showModal());
   $('#miPresets').addEventListener('click', () => { $('#dlgPrompt').close(); $('#dlgPresets').showModal(); renderPresets(); });
   $('#miNeg').addEventListener('click', () => { $('#dlgPrompt').close(); $('#dlgNeg').showModal(); renderNegsets(); });
-  $('#negFold').addEventListener('click', () => { S.negOpen = !negOpen(); save('negOpen', S.negOpen); renderChips(); });
+  $('#negFold').addEventListener('click', () => { S.negOpen = !negOpen(); save('negOpen', S.negOpen); renderChips(); if (S.negOpen && !FINE) growWords(true); });
   $('#enToggle').addEventListener('click', () => setPref('en', !S.prefs.en));
   $('#editToggle').addEventListener('click', () => setEdit(!S.edit));
   $('#hiddenTags').addEventListener('click', e => {
@@ -2721,9 +2843,9 @@
     const c = e.target.closest('[data-clear]'); if (!c) return;
     $('#dlgPrompt').close();
     const all = c.dataset.clear === 'all';
-    if (!S.neg.length && !(all && S.pos.length)) return;
-    if (all) S.pos = [];
-    S.neg = []; renderPrompt(); toast(all ? 'すべて消去しました' : 'ネガティブを消去しました', 5000, { label: '元に戻す', fn: undo });
+    if (!S.pos.length && !(all && S.neg.length)) return;
+    if (all) S.neg = [];
+    S.pos = []; renderPrompt(); toast(all ? 'すべて消去しました' : 'ポジティブを消去しました', 5000, { label: '元に戻す', fn: undo });
   });
   ['optSort', 'optUnderscore', 'optBreak'].forEach(id => $('#' + id).addEventListener('change', () => {
     S.opt = { sort: $('#optSort').checked, underscore: $('#optUnderscore').checked, brk: $('#optBreak').checked, artist: S.opt.artist || 'raw' };
@@ -3007,12 +3129,13 @@
     if (S.view === 'gallery' && S.galQ.length) { setGalQ([]); return true; }
     if (S.view === 'gallery') { setView('gen'); return true; }
     if (S.wmode) { S.wmode = false; renderChips(); return true; }
+    if (GW.open) { gwAsk(false); return true; }
     if (S.cat === 'series' && S.series != null && !S.q && (S.view === 'tags' || !mobile())) { S.series = null; renderHint(); renderPalette(); return true; }
     if (S.q) { S.q = ''; $('#search').value = ''; renderCats(); renderHint(); renderPalette(); return true; }
     if (S.view !== 'gen') { setView('gen'); return true; }
     return false;
   };
-  matchMedia('(max-width: 899px)').addEventListener('change', () => { if (S.view === 'tags') setView('gen'); renderChips(); renderGen(); });
+  matchMedia(NARROW).addEventListener('change', () => { growWords(false, true); if (S.view === 'tags') setView('gen'); renderChips(); renderGen(); });
 
   // ── 起動 ──
   if (S.cat !== 'fav' && !catOf(S.cat)) S.cat = 'quality';

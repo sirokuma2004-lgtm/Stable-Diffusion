@@ -30,6 +30,7 @@
         <button class="q" data-image-open title="端末の画像を選んで、プロンプトや画風を使います"><svg class="i" aria-hidden="true"><use href="#i-img"/></svg>画像</button><button class="q" data-qpaste title="コピーしたプロンプトで置き換えます（Ctrl+V でも可）">貼り付け</button><button class="q" data-import title="コピーしたプロンプトを直してから読み込みます">直して貼る</button><button class="icon-btn" id="btnPrompt" aria-label="プロンプトの操作" title="プロンプトの操作"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
       <div class="words" id="words"><span class="dc" id="refs"></span><div class="dc" id="chipsP"></div><button class="chip fold" id="negFold"></button><div class="dc" id="chipsN"></div></div>
       <div class="warn" data-warn hidden></div>
+      <button class="shrink" id="wordsShrink"><i></i><span>たたむ</span></button>
     </section>
     <button class="set" id="genSet" data-act="gen"></button>
     <div class="panel" id="genDock"></div>
@@ -74,7 +75,7 @@
       <button type="button" class="li " data-undo><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg><span>元に戻す</span></button>
       <button type="button" class="li " data-redo><svg class="i" aria-hidden="true"><use href="#i-redo"/></svg><span>やり直す</span></button>
       <button type="button" class="li neg" data-clear="all"><svg class="i" aria-hidden="true"><use href="#i-bin"/></svg><span>すべて消去</span></button>
-      <button type="button" class="li neg" data-clear="neg"><svg class="i" aria-hidden="true"><use href="#i-bin"/></svg><span>ネガティブだけ消去</span></button>
+      <button type="button" class="li neg" data-clear="pos"><svg class="i" aria-hidden="true"><use href="#i-bin"/></svg><span>ポジティブだけ消去</span></button>
     </div>
     <label class="ck big"><input type="checkbox" id="optSort" checked>最適な順序に並べ替える</label>
     <details class="adv" id="outBox"><summary>書き出される文字</summary><div class="adv-b"><div class="lab">ポジティブ<span class="tok" id="tokP"></span></div><div class="out" id="outP"></div><div class="lab">ネガティブ<span class="tok" id="tokN"></span></div><div class="out" id="outN"></div></div></details>

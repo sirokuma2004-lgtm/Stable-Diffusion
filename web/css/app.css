@@ -1,7 +1,7 @@
 /* 配色は無彩色を基本にして、絵の色の見え方を邪魔しない。黄色は生成ボタンと、目を向けてほしい所だけに使う。
    レイアウト
      縦      : 絵／プロンプト／設定の1行／操作の列。タグを選ぶあいだは、絵が左上に小さく残る
-     横900px〜: タグ｜絵｜プロンプト の3列 */
+     横900px〜: タグ｜絵｜プロンプト の3列。縦向きのタブレット（横600〜899px）: 上に絵｜プロンプト、下にタグ */
 :root {
   --g0: #e9e9e9; --g1: #fafafa; --g2: #ececec; --g3: #dcdcdc;
   --ink: #1a1a1a; --ink2: #5c5c5c; --ink3: #6e6e6e;
@@ -114,8 +114,22 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 
 @media (max-width: 400px) { .ptop .q { padding: 0 8px; margin-left: 4px; } .ptop .q svg.i { display: none; } .ptop .icon-btn { width: 38px; } }
 
+/* 選んだタグの欄の伸び縮み。大きさ（--ph、--pp）と進み具合（--pt）は app.js が動かす */
+/* 下の端。つまんで上下に動かすと高さが変わり、押すとたたむ */
+.shrink { display: none; position: relative; align-items: center; justify-content: flex-end; flex: none; height: calc(40px * var(--pt, 1)); opacity: var(--pt, 1); overflow: hidden; padding-right: 12px; font-size: 13px; font-weight: 600; color: var(--ink2); }
+.shrink i { position: absolute; left: 50%; top: calc(50% - 2px); width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--ink3); }
+.grown .shrink { display: flex; }
+
+/* ── 縦の画面の生成：絵は上の四分の一。残りをタグの欄に使う ── */
+@media (max-width: 599px), (max-width: 899px) and (max-height: 539px) {
+  #app[data-view="gen"] { grid-template-rows: clamp(96px, 25vh, 260px) minmax(0, 1fr) auto auto; }
+  #app[data-view="gen"] .prompt { max-height: none; }
+  .cap { margin-bottom: 10px; min-height: 40px; }
+  .set { min-height: 62px; font-size: 14px; } .adv summary { min-height: 54px; align-items: center; }
+}
+
 /* ── タグを選ぶあいだ ── */
-@media (max-width: 899px) {
+@media (max-width: 599px), (max-width: 899px) and (max-height: 539px) {
   #app[data-view="tags"] { grid-template: "canvas prompt" 106px "drawer drawer" minmax(0, 1fr) "bot bot" auto / 72px minmax(0, 1fr); }
   #app[data-view="tags"]:has(.roll > .empty) { grid-template-columns: 0 minmax(0, 1fr); }
   #app[data-view="tags"] .drawer { display: grid; }
@@ -125,6 +139,8 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
   #app[data-view="tags"] .pic { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 8px; cursor: pointer; }
   #app[data-view="tags"] .roll .empty { display: none; }
   #app[data-view="tags"] .prompt { background: none; border-radius: 0; max-height: none; padding: 0 4px 0 12px; }
+  #app[data-view="tags"].grown { grid-template-rows: var(--ph) minmax(0, 1fr) auto; } #app[data-view="tags"].grown .canvas { align-self: start; height: 106px; }
+  #app[data-view="tags"].grown .prompt { height: auto; } #app[data-view="tags"].grown .shrink { margin-left: -72px; }
   #app[data-view="tags"] .ptop { height: 38px; } #app[data-view="tags"] .ptop .icon-btn { height: 36px; }
   #app[data-view="tags"] .words { gap: 5px; } #app[data-view="tags"] .chip:not(.wm) { font-size: 13px; padding: 3px 8px; }
   #app[data-view="tags"] .chip.wm { font-size: 13px; } #app[data-view="tags"] .chip .wd { height: 28px; }
@@ -317,7 +333,7 @@ img.nsfw { filter: blur(10px); }
 .gal-scrub i { width: 22px; height: 44px; border-radius: 11px 0 0 11px; background: color-mix(in srgb, var(--ink) 86%, transparent); position: relative; } .gal-scrub i::after { content: ""; position: absolute; inset: 16px 5px; border-block: 2px solid var(--g0); } .gal-scrub.drag i { background: var(--act); }
 .gal-scrub b { position: absolute; right: 30px; white-space: nowrap; background: var(--ink); color: var(--g0); border-radius: 10px; padding: 5px 12px; font-size: 13px; opacity: 0; transition: opacity .15s; pointer-events: none; } .gal-scrub.drag b { opacity: 1; font-size: 16px; right: 44px; padding: 8px 14px; }
 .gal-b { grid-area: b; }
-@media (min-width: 900px) { #app[data-view="gallery"] .gallery { grid-template: "h f" auto "w w" minmax(0, 1fr) "b b" auto / auto minmax(0, 1fr); } .gal-f { padding: 6px 12px 6px 4px; } .gal-wall h3:first-child { padding-top: 6px; } }
+@media (min-width: 900px), (min-width: 600px) and (min-height: 540px) { #app[data-view="gallery"] .gallery { grid-template: "h f" auto "w w" minmax(0, 1fr) "b b" auto / auto minmax(0, 1fr); } .gal-f { padding: 6px 12px 6px 4px; } .gal-wall h3:first-child { padding-top: 6px; } }
 .v-words button.chip { font: inherit; font-size: 14px; }
 .selecting .selmark { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; background: rgba(0, 0, 0, .3); }
 .gal-grid button.sel::after { content: ""; position: absolute; inset: 0; border: 4px solid var(--act); } .gal-grid button.sel .selmark { background: var(--act); border-color: var(--act); } .gal-grid button.sel .selmark::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--on); font-size: 14px; font-weight: 700; }
@@ -345,11 +361,12 @@ img.nsfw { filter: blur(10px); }
 .toast-act { color: var(--toast-act); font-weight: 700; padding: 8px 10px; white-space: nowrap; flex: none; } #toastMsg[hidden] + .toast-act { margin-left: -10px; }
 
 /* ── 横に広い画面：タグ｜絵｜プロンプト ── */
-@media (min-width: 900px) {
+@media (min-width: 900px), (min-width: 600px) and (min-height: 540px) {
   #app { grid-template: "drawer canvas side" minmax(0, 1fr) "drawer strip side" auto / clamp(330px, 32%, 560px) minmax(0, 1fr) clamp(304px, 25%, 400px); }
   .drawer { display: grid; border-radius: 0; } .canvas { padding: 14px 0 8px; } .set { display: none; }
   .side { display: flex; flex-direction: column; grid-area: side; background: var(--g1); overflow: hidden; }
   .prompt { flex: 1 1 150px; max-height: none; border-radius: 0; padding: 8px 6px 0 16px; min-height: 96px; }
+  .grown .panel { flex: none; height: var(--pp); padding-block: calc(10px * (1 - var(--pt))) calc(4px * (1 - var(--pt))); overflow: hidden; }
   .pcount { display: none; } .ptop { justify-content: flex-end; } .ptop .icon-btn { width: 34px; } .q { padding: 0 9px; margin-left: 4px; }
   .panel { display: grid; gap: 12px; padding: 10px 16px 4px; border-top: 1px solid var(--g2); flex: 0 1 auto; overflow-y: auto; min-height: 0; } .panel .field { gap: 5px; } .panel .asp { height: 50px; gap: 3px; } .panel .seg button { height: 34px; } .panel .li { min-height: 42px; }
   .bot { grid-template-columns: 1fr; padding: 10px 16px calc(14px + var(--sab)); } .tg, .th { display: none; }
@@ -361,6 +378,13 @@ img.nsfw { filter: blur(10px); }
   .gal-b { justify-content: center; } .gal-b .btn.grow { flex: 0 1 260px; }
   .toast { bottom: calc(92px + var(--sab)); }
 }
+/* ── 縦向きのタブレット：上に絵とプロンプト、下に一覧 ── */
+@media (min-width: 600px) and (max-width: 899px) and (min-height: 540px) {
+  #app { grid-template: "canvas prompt" minmax(0, 1fr) "canvas panel" auto "drawer drawer" minmax(0, 46%) "strip bot" auto / minmax(0, 1fr) clamp(290px, 43%, 380px); }
+  .side { display: contents; } .panel { grid-area: panel; background: var(--g1); }
+  .drawer { border-top: 1px solid var(--g2); }
+  .bot { padding: 10px 16px calc(12px + var(--sab)); } .strip { padding: 8px 12px calc(10px + var(--sab)); background: var(--g1); } .strip .btn { background: var(--g2); } .thumbs button { width: 42px; height: 56px; }
+}
 /* 横に広くて低い画面（スマホの横向きなど） */
 @media (min-width: 900px) and (max-height: 560px) {
   .strip { display: none; } .prompt { min-height: 80px; flex-basis: 80px; } .bot { padding-block: 6px 8px; } .go { height: 46px; } .panel { gap: 6px; padding-top: 4px; } .panel .asp { height: 40px; gap: 1px; line-height: 1.2; }
@@ -370,3 +394,6 @@ img.nsfw { filter: blur(10px); }
   .rail, .words, .subnav, .cards { scrollbar-width: thin; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+/* 広げた大きさを測るあいだだけ付く */
+#app.measure .prompt { height: auto; max-height: none; align-self: start; }
